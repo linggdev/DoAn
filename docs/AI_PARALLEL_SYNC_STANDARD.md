@@ -44,40 +44,49 @@ Khi bất kỳ AI nào viết hoặc cập nhật giao diện trong `frontend/sr
 ### 3.1. Khung Thao Tác Modal Độc Lập (`AnimatedSpringDialog`)
 - **Import:**
   ```tsx
-  import { AnimatedSpringDialog } from '../animate-ui/guard-dialog';
+  import { AnimatedSpringDialog } from '@/components/animate-ui/guard-dialog';
   ```
-- **Cách dùng chuẩn:**
+- **Cách dùng chuẩn (khớp đúng interface `AnimatedModalProps`):**
   ```tsx
   <AnimatedSpringDialog
     open={Boolean(activeModalItem)}
-    onClose={() => setActiveModalItem(null)}
+    onOpenChange={(open) => !open && setActiveModalItem(null)}
     title="Tiêu đề khung thao tác"
-    description="Mô tả ngắn gọn quy tắc nghiệp vụ (VD: Quy tắc D05 / D11)"
-    variant="default" // 'default' | 'warning' | 'danger' | 'info'
-    maxWidth="max-w-2xl"
-    footer={
-      <div className="flex items-center justify-end gap-2 w-full">
-        <button onClick={() => setActiveModalItem(null)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-100">
+    subtitle="Mô tả ngắn gọn quy tắc nghiệp vụ (VD: Quy tắc D05 / D11)"
+    maxWidthClass="max-w-2xl" // Tùy chọn: max-w-md | max-w-lg (mặc định) | max-w-2xl | max-w-4xl
+    icon={<ShieldCheck className="h-5 w-5" />}
+    iconClassName="bg-amber-100 text-amber-600"
+  >
+    <div className="space-y-4 text-xs">
+      {/* Nội dung form thao tác bên trong Modal */}
+      <div className="flex items-center justify-end gap-2 border-t border-slate-100 pt-4">
+        <button
+          type="button"
+          onClick={() => setActiveModalItem(null)}
+          className="cursor-pointer rounded-xl border border-slate-200 px-4 py-2 font-semibold text-slate-700 hover:bg-slate-50"
+        >
           Hủy bỏ
         </button>
-        <button onClick={handleConfirm} className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-sm">
+        <button
+          type="button"
+          onClick={handleConfirm}
+          className="cursor-pointer rounded-xl bg-indigo-600 px-4 py-2 font-bold text-white shadow-sm hover:bg-indigo-500"
+        >
           Xác nhận thực hiện
         </button>
       </div>
-    }
-  >
-    {/* Nội dung form thao tác bên trong Modal */}
+    </div>
   </AnimatedSpringDialog>
   ```
 
 ### 3.2. Bộ Lọc Dropdown Chuẩn (`ModernSelect`)
 - **Import:**
   ```tsx
-  import { ModernSelect } from '../animate-ui/modern-select';
+  import { ModernSelect } from '@/components/animate-ui/modern-select';
   ```
 - **Cách dùng chuẩn:**
   ```tsx
-  <ModernSelect
+  <ModernSelect<'ALL' | 'OPEN' | 'CLOSED'>
     value={selectedFilter}
     onChange={(val) => {
       setSelectedFilter(val);
@@ -86,16 +95,18 @@ Khi bất kỳ AI nào viết hoặc cập nhật giao diện trong `frontend/sr
     options={[
       { value: 'ALL', label: 'Tất cả trạng thái' },
       { value: 'OPEN', label: 'Đang mở tuyển' },
+      { value: 'CLOSED', label: 'Đã đóng' },
     ]}
     placeholder="Chọn trạng thái"
-    icon={<Filter className="w-3.5 h-3.5 text-slate-400" />}
+    icon={Filter}
+    triggerClassName="rounded-2xl"
   />
   ```
 
 ### 3.3. Phân Trang Mặc Định 10 Dòng (`TablePagination`)
 - **Import:**
   ```tsx
-  import { TablePagination } from '../animate-ui/table-pagination';
+  import { TablePagination } from '@/components/animate-ui/table-pagination';
   ```
 - **Cách dùng chuẩn:**
   ```tsx
@@ -108,7 +119,7 @@ Khi bất kỳ AI nào viết hoặc cập nhật giao diện trong `frontend/sr
       setPageSize(size);
       setCurrentPage(1);
     }}
-    itemLabel="bản ghi"
+    itemName="bản ghi"
   />
   ```
 
@@ -207,3 +218,4 @@ git add .
 git commit -m "feat(<ten-module>): <mo-ta-ngan-gon>"
 git push origin main
 ```
+

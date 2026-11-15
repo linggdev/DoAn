@@ -4,12 +4,16 @@ import {
   Lock,
   Plus,
   Rocket,
+  RotateCcw,
+  Search,
   Sliders,
   Trash2,
   X,
 } from 'lucide-react';
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
+import { AnimatedSpringDialog } from '@/components/animate-ui/guard-dialog';
 import { ModernSelect } from '@/components/animate-ui/modern-select';
+import { TablePagination } from '@/components/animate-ui/table-pagination';
 import {
   AccountUser,
   CriterionDef,
@@ -57,6 +61,32 @@ export const JobSetupView: React.FC<JobSetupViewProps> = ({
   const [newReqSalary, setNewReqSalary] = useState('35.000.000 - 48.000.000 VNĐ');
   const [isCreateReqOpen, setIsCreateReqOpen] = useState(false);
 
+  // Requisition Search, Filter & Pagination (default 10 items/page)
+  const [reqSearchInput, setReqSearchInput] = useState('');
+  const [appliedReqSearch, setAppliedReqSearch] = useState('');
+  const [reqStatusFilter, setReqStatusFilter] = useState<
+    'ALL' | 'PENDING' | 'APPROVED' | 'REJECTED' | 'CLOSED'
+  >('ALL');
+  const [reqPage, setReqPage] = useState(1);
+  const [reqPageSize, setReqPageSize] = useState(10);
+
+  const filteredRequisitions = useMemo(() => {
+    const q = appliedReqSearch.trim().toLowerCase();
+    return requisitions.filter((r) => {
+      if (reqStatusFilter !== 'ALL' && r.status !== reqStatusFilter) return false;
+      if (q) {
+        const hay = `${r.id} ${r.title} ${r.department} ${r.requestedBy} ${r.salaryRange}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [requisitions, reqStatusFilter, appliedReqSearch]);
+
+  const paginatedRequisitions = useMemo(() => {
+    const start = (reqPage - 1) * reqPageSize;
+    return filteredRequisitions.slice(start, start + reqPageSize);
+  }, [filteredRequisitions, reqPage, reqPageSize]);
+
   const [draftCriteria, setDraftCriteria] = useState<CriterionDef[]>(selectedJob.criteria);
   const [draftStages, setDraftStages] = useState<StageDef[]>(selectedJob.stages);
 
@@ -100,8 +130,92 @@ export const JobSetupView: React.FC<JobSetupViewProps> = ({
           )}
         </div>
 
+        {/* Dedicated Search + Status Filter for Requisitions */}
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative flex-1 min-w-[180px]">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={reqSearchInput}
+                onChange={(e) => {
+                  setReqSearchInput(e.target.value);
+                  setAppliedReqSearch(e.target.value);
+                  setReqPage(1);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    setAppliedReqSearch(reqSearchInput.trim());
+                    setReqPage(1);
+                  }
+                }}
+                placeholder="Tìm mã, vị trí, phòng ban..."
+                className="w-full rounded-2xl border border-slate-200/90 bg-slate-50/70 py-1.5 pr-7 pl-8 text-xs font-medium text-slate-800 placeholder:text-slate-400 focus:border-amber-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-400/20"
+              />
+              {reqSearchInput && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReqSearchInput('');
+                    setAppliedReqSearch('');
+                    setReqPage(1);
+                  }}
+                  title="Xóa tìm kiếm"
+                  className="absolute top-1/2 right-2 -translate-y-1/2 rounded-full p-0.5 text-slate-400 hover:bg-slate-200/60 hover:text-slate-600 cursor-pointer"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setAppliedReqSearch(reqSearchInput.trim());
+                setReqPage(1);
+              }}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-2xl bg-amber-500 px-3 py-1.5 text-xs font-extrabold text-slate-950 shadow-xs shadow-amber-500/20 hover:bg-amber-400 transition-all active:scale-95 shrink-0"
+            >
+              <Search className="h-3.5 w-3.5" />
+              Tìm kiếm
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <ModernSelect<'ALL' | 'PENDING' | 'APPROVED' | 'REJECTED' | 'CLOSED'>
+              value={reqStatusFilter}
+              onChange={(val) => {
+                setReqStatusFilter(val);
+                setReqPage(1);
+              }}
+              options={[
+                { value: 'ALL', label: `Mọi trạng thái (${requisitions.length})` },
+                { value: 'PENDING', label: 'Chờ duyệt (PENDING)' },
+                { value: 'APPROVED', label: 'Đã duyệt (APPROVED)' },
+                { value: 'CLOSED', label: 'Đã đóng (CLOSED)' },
+                { value: 'REJECTED', label: 'Từ chối (REJECTED)' },
+              ]}
+              triggerClassName="rounded-2xl py-1.5 text-xs"
+            />
+            {(appliedReqSearch.trim() !== '' || reqStatusFilter !== 'ALL') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setReqSearchInput('');
+                  setAppliedReqSearch('');
+                  setReqStatusFilter('ALL');
+                  setReqPage(1);
+                }}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-800 hover:bg-amber-100"
+              >
+                <RotateCcw className="h-3 w-3" />
+                Đặt lại
+              </button>
+            )}
+          </div>
+        </div>
+
         <div className="space-y-3">
-          {requisitions.map((r) => {
+          {paginatedRequisitions.map((r) => {
             const linkedJob = jobs.find((j) => j.requisitionId === r.id);
             return (
               <div
@@ -188,7 +302,23 @@ export const JobSetupView: React.FC<JobSetupViewProps> = ({
               </div>
             );
           })}
+
+          {filteredRequisitions.length === 0 && (
+            <div className="rounded-xl border border-dashed border-slate-200 py-8 text-center text-xs text-slate-500">
+              Không tìm thấy phiếu định biên nào khớp với bộ lọc.
+            </div>
+          )}
         </div>
+
+        <TablePagination
+          currentPage={reqPage}
+          pageSize={reqPageSize}
+          totalItems={filteredRequisitions.length}
+          onPageChange={setReqPage}
+          onPageSizeChange={setReqPageSize}
+          itemName="định biên"
+          className="px-0 pt-3 pb-0"
+        />
       </div>
 
       {/* RIGHT: CONFIGURE SELECTED JOB (STAGES & WEIGHTED CRITERIA) */}
@@ -542,105 +672,85 @@ export const JobSetupView: React.FC<JobSetupViewProps> = ({
       </div>
 
       {/* =====================================================================
-          MODAL: CREATE JOB REQUISITION
+          MODAL: CREATE JOB REQUISITION (AnimatedSpringDialog)
          ===================================================================== */}
-      {isCreateReqOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-          <div className="relative w-full max-w-lg overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl">
-            <div className="flex items-center justify-between border-b border-emerald-100 bg-gradient-to-r from-emerald-50/90 via-teal-50/50 to-white px-6 py-4">
-              <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-100 text-emerald-600 shadow-2xs">
-                  <Plus className="h-5 w-5" />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">
-                    Tạo Yêu Cầu Định Biên Mới (Job Requisition — S2.1)
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    Phòng ban: {currentUser.department}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsCreateReqOpen(false)}
-                className="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition-colors"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!newReqTitle.trim()) return;
-                onCreateRequisition(newReqTitle.trim(), newReqHeadcount, newReqSalary);
-                setNewReqTitle('');
-                setIsCreateReqOpen(false);
-              }}
-              className="space-y-4 p-6 text-xs"
-            >
-              <div>
-                <label className="block text-[11px] font-bold text-slate-700">
-                  Chức danh cần tuyển (Job Title) <span className="text-red-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={newReqTitle}
-                  onChange={(e) => setNewReqTitle(e.target.value)}
-                  placeholder="Ví dụ: Senior Data Engineer..."
-                  className="mt-1 w-full rounded-2xl border border-slate-200/90 bg-white px-3.5 py-2 text-xs shadow-2xs transition-all focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3.5">
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700">
-                    Số lượng cần tuyển (Headcount) <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    required
-                    value={newReqHeadcount}
-                    onChange={(e) => setNewReqHeadcount(Number(e.target.value))}
-                    className="mt-1 w-full rounded-2xl border border-slate-200/90 bg-white px-3.5 py-2 font-mono text-xs font-bold shadow-2xs transition-all focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700">
-                    Khung lương dự kiến
-                  </label>
-                  <input
-                    type="text"
-                    value={newReqSalary}
-                    onChange={(e) => setNewReqSalary(e.target.value)}
-                    placeholder="VD: 35.000.000 - 48.000.000 VNĐ"
-                    className="mt-1 w-full rounded-2xl border border-slate-200/90 bg-white px-3.5 py-2 text-xs shadow-2xs transition-all focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center justify-end gap-2.5 border-t border-slate-100 pt-4">
-                <button
-                  type="button"
-                  onClick={() => setIsCreateReqOpen(false)}
-                  className="cursor-pointer rounded-2xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 transition-all active:scale-95"
-                >
-                  Hủy thao tác
-                </button>
-                <button
-                  type="submit"
-                  className="cursor-pointer rounded-2xl bg-emerald-600 px-5 py-2 text-xs font-extrabold text-white shadow-md shadow-emerald-600/20 hover:bg-emerald-700 hover:shadow-lg transition-all active:scale-95"
-                >
-                  Gửi Phiếu Xin Định Biên
-                </button>
-              </div>
-            </form>
+      <AnimatedSpringDialog
+        open={isCreateReqOpen}
+        onOpenChange={setIsCreateReqOpen}
+        title="Tạo Yêu Cầu Định Biên Mới (Job Requisition — S2.1)"
+        subtitle={`Phòng ban: ${currentUser.department}`}
+        icon={<Plus className="h-5 w-5" />}
+        iconClassName="bg-emerald-100 text-emerald-600"
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!newReqTitle.trim()) return;
+            onCreateRequisition(newReqTitle.trim(), newReqHeadcount, newReqSalary);
+            setNewReqTitle('');
+            setIsCreateReqOpen(false);
+          }}
+          className="space-y-4 text-xs"
+        >
+          <div>
+            <label className="block text-[11px] font-bold text-slate-700">
+              Chức danh cần tuyển (Job Title) <span className="text-red-500">*</span>
+            </label>
+            <input
+              type="text"
+              required
+              value={newReqTitle}
+              onChange={(e) => setNewReqTitle(e.target.value)}
+              placeholder="Ví dụ: Senior Data Engineer..."
+              className="mt-1 w-full rounded-2xl border border-slate-200/90 bg-white px-3.5 py-2 text-xs shadow-2xs transition-all focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+            />
           </div>
-        </div>
-      )}
+
+          <div className="grid grid-cols-2 gap-3.5">
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700">
+                Số lượng cần tuyển (Headcount) <span className="text-red-500">*</span>
+              </label>
+              <input
+                type="number"
+                min={1}
+                required
+                value={newReqHeadcount}
+                onChange={(e) => setNewReqHeadcount(Number(e.target.value))}
+                className="mt-1 w-full rounded-2xl border border-slate-200/90 bg-white px-3.5 py-2 font-mono text-xs font-bold shadow-2xs transition-all focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700">
+                Khung lương dự kiến
+              </label>
+              <input
+                type="text"
+                value={newReqSalary}
+                onChange={(e) => setNewReqSalary(e.target.value)}
+                placeholder="VD: 35.000.000 - 48.000.000 VNĐ"
+                className="mt-1 w-full rounded-2xl border border-slate-200/90 bg-white px-3.5 py-2 text-xs shadow-2xs transition-all focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center justify-end gap-2.5 border-t border-slate-100 pt-4">
+            <button
+              type="button"
+              onClick={() => setIsCreateReqOpen(false)}
+              className="cursor-pointer rounded-2xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 transition-all active:scale-95"
+            >
+              Hủy thao tác
+            </button>
+            <button
+              type="submit"
+              className="cursor-pointer rounded-2xl bg-emerald-600 px-5 py-2 text-xs font-extrabold text-white shadow-md shadow-emerald-600/20 hover:bg-emerald-700 hover:shadow-lg transition-all active:scale-95"
+            >
+              Gửi Phiếu Xin Định Biên
+            </button>
+          </div>
+        </form>
+      </AnimatedSpringDialog>
     </div>
   );
 };

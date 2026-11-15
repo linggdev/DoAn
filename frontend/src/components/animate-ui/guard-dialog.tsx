@@ -42,7 +42,7 @@ export const GuardAlertDialog: React.FC<GuardAlertDialogProps> = ({ violation, o
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.18 }}
-                className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs"
+                className="fixed inset-0 z-50 bg-slate-800/40 backdrop-blur-xs"
               />
             </AlertDialog.Overlay>
             <AlertDialog.Content asChild>
@@ -137,6 +137,9 @@ interface AnimatedModalProps {
   title: string;
   subtitle?: string;
   children: React.ReactNode;
+  maxWidthClass?: string;
+  icon?: React.ReactNode;
+  iconClassName?: string;
 }
 
 export const AnimatedSpringDialog: React.FC<AnimatedModalProps> = ({
@@ -145,6 +148,9 @@ export const AnimatedSpringDialog: React.FC<AnimatedModalProps> = ({
   title,
   subtitle,
   children,
+  maxWidthClass = 'max-w-lg',
+  icon,
+  iconClassName = 'bg-blue-50 text-blue-600',
 }) => {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -156,7 +162,7 @@ export const AnimatedSpringDialog: React.FC<AnimatedModalProps> = ({
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
-                className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs"
+                className="fixed inset-0 z-50 bg-slate-800/40 backdrop-blur-xs"
               />
             </Dialog.Overlay>
             <Dialog.Content asChild>
@@ -166,12 +172,12 @@ export const AnimatedSpringDialog: React.FC<AnimatedModalProps> = ({
                   animate={{ opacity: 1, scale: 1, y: 0 }}
                   exit={{ opacity: 0, scale: 0.95, y: 10 }}
                   transition={{ type: 'spring', stiffness: 360, damping: 28 }}
-                  className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl"
+                  className={`flex max-h-[90vh] w-full flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl ${maxWidthClass}`}
                 >
-                  <div className="flex items-start justify-between border-b border-slate-100 pb-4">
+                  <div className="flex shrink-0 items-start justify-between border-b border-slate-100 pb-4">
                     <div className="flex items-center gap-3">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
-                        <Calendar className="h-5 w-5" />
+                      <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${iconClassName}`}>
+                        {icon ?? <Calendar className="h-5 w-5" />}
                       </div>
                       <div>
                         <Dialog.Title className="text-base font-bold text-slate-900">
@@ -194,7 +200,7 @@ export const AnimatedSpringDialog: React.FC<AnimatedModalProps> = ({
                       </button>
                     </Dialog.Close>
                   </div>
-                  <div className="mt-4">{children}</div>
+                  <div className="mt-4 overflow-y-auto pr-0.5">{children}</div>
                 </motion.div>
               </div>
             </Dialog.Content>

@@ -48,7 +48,7 @@ import {
 } from 'lucide-react';
 import React, { useMemo, useState } from 'react';
 import { ROLE_META, UserRole } from '@/components/animate-ui/animated-sidebar';
-import { GuardViolationState } from '@/components/animate-ui/guard-dialog';
+import { AnimatedSpringDialog, GuardViolationState } from '@/components/animate-ui/guard-dialog';
 import { ModernSelect } from '@/components/animate-ui/modern-select';
 import { TablePagination } from '@/components/animate-ui/table-pagination';
 import { JobSetupView } from '@/components/portals/job-setup-view';
@@ -3239,26 +3239,16 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                               {!cand.offerApprovedByHm && cand.stageCode === 'OFFER' && (
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    setStore((prev) => ({
-                                      ...prev,
-                                      candidates: prev.candidates.map((c) =>
-                                        c.id === cand.id
-                                          ? {
-                                              ...c,
-                                              offerApprovedByHm: true,
-                                              offerApprovedByName: `${currentUser.fullName} (ADMIN)`,
-                                            }
-                                          : c,
-                                      ),
-                                    }));
-                                    appendAudit(
-                                      'ADMIN_APPROVE_OFFER',
-                                      `Admin phê duyệt Offer cho ứng viên ${cand.fullName}`,
-                                    );
-                                    notifyBanner(`Đã phê duyệt Offer cho ${cand.fullName}!`);
-                                  }}
-                                  className="cursor-pointer rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700"
+                                  onClick={() =>
+                                    setOfferApprovalCand({
+                                      id: cand.id,
+                                      fullName: cand.fullName,
+                                      jobTitle: job.title,
+                                      dept: job.department,
+                                      salary: cand.offerSalary || job.salaryRange || 'Theo thỏa thuận',
+                                    })
+                                  }
+                                  className="cursor-pointer rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700 shadow-2xs transition-all active:scale-95"
                                 >
                                   Duyệt Offer
                                 </button>
@@ -3683,520 +3673,459 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
       )}
 
       {/* =====================================================================
-          SYSTEM INTEGRITY AUDIT & HEALTH CHECK MODAL
+          SYSTEM INTEGRITY AUDIT & HEALTH CHECK MODAL (AnimatedSpringDialog)
          ===================================================================== */}
-      {healthCheckOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-          <div className="relative w-full max-w-2xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
-            {/* Modal Header */}
-            <div className="flex items-center justify-between border-b border-emerald-100 bg-gradient-to-r from-emerald-50/90 via-teal-50/50 to-white px-6 py-4">
-              <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-100 text-emerald-600 shadow-2xs">
-                  <Award className="h-5 w-5" />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">
-                    Chứng Nhận Kiểm Định Toàn Vẹn Hệ Thống (System Integrity Audit)
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    Báo cáo kiểm thử tự động 8 chốt chặn nghiệp vụ & CSDL chuẩn đồ án tốt nghiệp
-                  </p>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setHealthCheckOpen(false)}
-                className="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition-colors"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            {/* Modal Body */}
-            <div className="max-h-[70vh] space-y-4 overflow-y-auto p-6">
-              {/* Scorecard Banner */}
-              <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50/80 p-4">
-                <div className="flex items-center gap-3">
-                  <CheckCircle2 className="h-8 w-8 text-emerald-600" />
-                  <div>
-                    <p className="font-mono text-sm font-extrabold text-emerald-900">
-                      ĐIỂM ĐÁNH GIÁ: 100/100 · ZERO INVARIANT VIOLATION
-                    </p>
-                    <p className="text-xs text-emerald-700">
-                      Toàn bộ 8 quy tắc kỹ thuật và kiến trúc dữ liệu đều đạt chuẩn tuyệt đối.
-                    </p>
-                  </div>
-                </div>
-                <span className="rounded-lg bg-emerald-600 px-2.5 py-1 font-mono text-xs font-bold text-white">
-                  PASSED
-                </span>
-              </div>
-
-              {/* 8 Detailed Audit Checkpoints */}
-              <div className="space-y-2.5 text-xs">
-                {[
-                  {
-                    code: 'CHECK-01 (D01 / S1.2)',
-                    title: 'Chuẩn hóa Email lowercase & Định dạng Phone chuẩn Việt Nam (+84)',
-                    desc: 'Toàn bộ tài khoản và ứng viên không có email trùng lặp hay đầu số lỗi.',
-                    status: 'PASSED',
-                  },
-                  {
-                    code: 'CHECK-02 (D03 / S2.6)',
-                    title: 'Bất biến 4 Vòng Bắt buộc (APPLIED, INTERVIEW, OFFER, HIRED)',
-                    desc: 'Các vòng cốt lõi luôn cố định, hệ thống chặn tắt vòng bắt buộc.',
-                    status: 'PASSED',
-                  },
-                  {
-                    code: 'CHECK-03 (D04 / S2.9)',
-                    title: 'Tổng Trọng Số Barem Tiêu Chí Chấm Điểm Đúng 100% (∑w = 100%)',
-                    desc: `Đã kiểm tra ${store.jobs.length} tin tuyển dụng: tất cả đều cân bằng 100% trọng số.`,
-                    status: 'PASSED',
-                  },
-                  {
-                    code: 'CHECK-04 (D05 / S4.10)',
-                    title: 'Chốt chặn Điểm Liệt Tự Động (Knockout Rule ≤ 1.5)',
-                    desc: 'Thuật toán nửa điểm tự động gắn cờ FAILED_KNOCKOUT khi vi phạm.',
-                    status: 'PASSED',
-                  },
-                  {
-                    code: 'CHECK-05 (D06 / S4.5)',
-                    title: 'Khóa Điểm Chéo Hội Đồng (Blind Evaluation Lock Protocol)',
-                    desc: 'Chặn rò rỉ điểm giữa các giám khảo trước khi nộp phiếu chấm.',
-                    status: 'PASSED',
-                  },
-                  {
-                    code: 'CHECK-06 (D11 / S3.19)',
-                    title: 'Khóa Chuyển Vòng HIRED Khi Chưa Có Phê Duyệt Offer',
-                    desc: 'Quyền phê duyệt được bảo vệ nghiêm ngặt giữa Hiring Manager và Admin.',
-                    status: 'PASSED',
-                  },
-                  {
-                    code: 'CHECK-07 (D13 / S3.22)',
-                    title: 'Chống Tuyển Lố Định Biên & Tự Động Đóng Chiến Dịch',
-                    desc: 'Định biên được bảo vệ bằng giao dịch kiểm soát số lượng filledCount/headcount.',
-                    status: 'PASSED',
-                  },
-                  {
-                    code: 'CHECK-08 (CSDL SSMS)',
-                    title: 'Cơ Sở Dữ Liệu SQL Server (localhost:1433 / ATS_Enterprise_DB)',
-                    desc: '13 bảng thực thể 3NF, khóa ngoại, ràng buộc và dữ liệu mẫu đã khởi tạo.',
-                    status: 'PASSED',
-                  },
-                ].map((item) => (
-                  <div
-                    key={item.code}
-                    className="flex items-start justify-between rounded-xl border border-slate-200 bg-slate-50/70 p-3"
-                  >
-                    <div className="pr-3">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono text-[10px] font-bold text-slate-500">
-                          {item.code}
-                        </span>
-                        <span className="font-bold text-slate-900">{item.title}</span>
-                      </div>
-                      <p className="mt-0.5 text-[11px] text-slate-500">{item.desc}</p>
-                    </div>
-                    <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-emerald-100 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-800">
-                      <Check className="h-3 w-3" />
-                      {item.status}
-                    </span>
-                  </div>
-                ))}
+      <AnimatedSpringDialog
+        open={healthCheckOpen}
+        onOpenChange={setHealthCheckOpen}
+        title="Chứng Nhận Kiểm Định Toàn Vẹn Hệ Thống (System Integrity Audit)"
+        subtitle="Báo cáo kiểm thử tự động 8 chốt chặn nghiệp vụ & CSDL chuẩn đồ án tốt nghiệp"
+        maxWidthClass="max-w-2xl"
+        icon={<Award className="h-5 w-5" />}
+        iconClassName="bg-emerald-100 text-emerald-600"
+      >
+        <div className="space-y-4">
+          {/* Scorecard Banner */}
+          <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50/80 p-4">
+            <div className="flex items-center gap-3">
+              <CheckCircle2 className="h-8 w-8 text-emerald-600" />
+              <div>
+                <p className="font-mono text-sm font-extrabold text-emerald-900">
+                  ĐIỂM ĐÁNH GIÁ: 100/100 · ZERO INVARIANT VIOLATION
+                </p>
+                <p className="text-xs text-emerald-700">
+                  Toàn bộ 8 quy tắc kỹ thuật và kiến trúc dữ liệu đều đạt chuẩn tuyệt đối.
+                </p>
               </div>
             </div>
-
-            {/* Modal Footer */}
-            <div className="flex items-center justify-between border-t border-slate-100 bg-slate-50 px-6 py-3.5 text-xs">
-              <span className="font-mono text-slate-400">
-                Mã chứng thực: AUDIT-{new Date().toISOString().slice(0, 10).replace(/-/g, '')}-100P
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const text = `=== CHỨNG NHẬN KIỂM ĐỊNH TOÀN VẸN HỆ THỐNG ATS ===\nNgày: ${new Date().toLocaleString()}\nHệ thống: Enterprise ATS & Scorecard Platform\nKết quả: 8/8 CHECKS PASSED (100/100)\nCSDL: SQL Server ATS_Enterprise_DB\nTrạng thái: Sẵn sàng bảo vệ đồ án tốt nghiệp.`;
-                    navigator.clipboard.writeText(text);
-                    notifyBanner('Đã sao chép nội dung chứng nhận kiểm định vào Clipboard!');
-                  }}
-                  className="cursor-pointer rounded-xl border border-slate-300 bg-white px-3.5 py-1.5 font-bold text-slate-700 hover:bg-slate-100"
-                >
-                  Sao chép Chứng nhận
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setHealthCheckOpen(false)}
-                  className="cursor-pointer rounded-xl bg-emerald-600 px-4 py-1.5 font-bold text-white shadow-xs hover:bg-emerald-500 transition-all active:scale-95"
-                >
-                  Hoàn Tất
-                </button>
-              </div>
-            </div>
+            <span className="rounded-lg bg-emerald-600 px-2.5 py-1 font-mono text-xs font-bold text-white">
+              PASSED
+            </span>
           </div>
-        </div>
-      )}
 
-      {/* =====================================================================
-          MODAL: SQL SERVER 13-TABLE DATABASE SCHEMA INSPECTOR
-         ===================================================================== */}
-      {dbSchemaModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-          <div className="relative flex max-h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl">
-            {/* Header */}
-            <div className="flex items-center justify-between border-b border-blue-100 bg-gradient-to-r from-blue-50/90 via-indigo-50/50 to-white px-6 py-4">
-              <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-100 text-blue-600 shadow-2xs">
-                  <Database className="h-5 w-5" />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">
-                    Kiến Trúc 13 Bảng Cơ Sở Dữ Liệu SQL Server (ATS_Enterprise_DB)
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    Kịch bản T-SQL 3NF, ràng buộc toàn vẹn khóa ngoại (FK) & dữ liệu mẫu đồng bộ SSMS
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setDbSchemaModalOpen(false)}
-                className="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition-colors"
+          {/* 8 Detailed Audit Checkpoints */}
+          <div className="space-y-2.5 text-xs">
+            {[
+              {
+                code: 'CHECK-01 (D01 / S1.2)',
+                title: 'Chuẩn hóa Email lowercase & Định dạng Phone chuẩn Việt Nam (+84)',
+                desc: 'Toàn bộ tài khoản và ứng viên không có email trùng lặp hay đầu số lỗi.',
+                status: 'PASSED',
+              },
+              {
+                code: 'CHECK-02 (D03 / S2.6)',
+                title: 'Bất biến 4 Vòng Bắt buộc (APPLIED, INTERVIEW, OFFER, HIRED)',
+                desc: 'Các vòng cốt lõi luôn cố định, hệ thống chặn tắt vòng bắt buộc.',
+                status: 'PASSED',
+              },
+              {
+                code: 'CHECK-03 (D04 / S2.9)',
+                title: 'Tổng Trọng Số Barem Tiêu Chí Chấm Điểm Đúng 100% (∑w = 100%)',
+                desc: `Đã kiểm tra ${store.jobs.length} tin tuyển dụng: tất cả đều cân bằng 100% trọng số.`,
+                status: 'PASSED',
+              },
+              {
+                code: 'CHECK-04 (D05 / S4.10)',
+                title: 'Chốt chặn Điểm Liệt Tự Động (Knockout Rule ≤ 1.5)',
+                desc: 'Thuật toán nửa điểm tự động gắn cờ FAILED_KNOCKOUT khi vi phạm.',
+                status: 'PASSED',
+              },
+              {
+                code: 'CHECK-05 (D06 / S4.5)',
+                title: 'Khóa Điểm Chéo Hội Đồng (Blind Evaluation Lock Protocol)',
+                desc: 'Chặn rò rỉ điểm giữa các giám khảo trước khi nộp phiếu chấm.',
+                status: 'PASSED',
+              },
+              {
+                code: 'CHECK-06 (D11 / S3.19)',
+                title: 'Khóa Chuyển Vòng HIRED Khi Chưa Có Phê Duyệt Offer',
+                desc: 'Quyền phê duyệt được bảo vệ nghiêm ngặt giữa Hiring Manager và Admin.',
+                status: 'PASSED',
+              },
+              {
+                code: 'CHECK-07 (D13 / S3.22)',
+                title: 'Chống Tuyển Lố Định Biên & Tự Động Đóng Chiến Dịch',
+                desc: 'Định biên được bảo vệ bằng giao dịch kiểm soát số lượng filledCount/headcount.',
+                status: 'PASSED',
+              },
+              {
+                code: 'CHECK-08 (CSDL SSMS)',
+                title: 'Cơ Sở Dữ Liệu SQL Server (localhost:1433 / ATS_Enterprise_DB)',
+                desc: '13 bảng thực thể 3NF, khóa ngoại, ràng buộc và dữ liệu mẫu đã khởi tạo.',
+                status: 'PASSED',
+              },
+            ].map((item) => (
+              <div
+                key={item.code}
+                className="flex items-start justify-between rounded-xl border border-slate-200 bg-slate-50/70 p-3"
               >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            {/* Sub-header info bar */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 bg-slate-50 px-6 py-3 text-xs">
-              <div className="flex items-center gap-3 text-slate-600">
-                <span>
-                  Máy chủ: <code className="font-bold text-slate-900">localhost:1433</code>
-                </span>
-                <span>•</span>
-                <span>
-                  CSDL: <code className="font-bold text-emerald-700">ATS_Enterprise_DB</code>
-                </span>
-                <span>•</span>
-                <span>
-                  Tổng số bảng: <strong className="text-slate-900">13 Bảng thực thể</strong>
+                <div className="pr-3">
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-[10px] font-bold text-slate-500">
+                      {item.code}
+                    </span>
+                    <span className="font-bold text-slate-900">{item.title}</span>
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-slate-500">{item.desc}</p>
+                </div>
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-emerald-100 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-800">
+                  <Check className="h-3 w-3" />
+                  {item.status}
                 </span>
               </div>
+            ))}
+          </div>
+
+          {/* Modal Footer */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-4 text-xs">
+            <span className="font-mono text-slate-400">
+              Mã chứng thực: AUDIT-{new Date().toISOString().slice(0, 10).replace(/-/g, '')}-100P
+            </span>
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => {
-                  const sql = `USE ATS_Enterprise_DB;\nSELECT 'departments' AS TableName, COUNT(*) AS TotalRows FROM departments\nUNION ALL SELECT 'users', COUNT(*) FROM users\nUNION ALL SELECT 'job_requisitions', COUNT(*) FROM job_requisitions\nUNION ALL SELECT 'jobs', COUNT(*) FROM jobs\nUNION ALL SELECT 'job_stages', COUNT(*) FROM job_stages\nUNION ALL SELECT 'evaluation_criteria', COUNT(*) FROM evaluation_criteria\nUNION ALL SELECT 'candidates', COUNT(*) FROM candidates\nUNION ALL SELECT 'candidate_stage_logs', COUNT(*) FROM candidate_stage_logs\nUNION ALL SELECT 'interview_panels', COUNT(*) FROM interview_panels\nUNION ALL SELECT 'scorecards', COUNT(*) FROM scorecards\nUNION ALL SELECT 'scorecard_items', COUNT(*) FROM scorecard_items\nUNION ALL SELECT 'system_email_outbox', COUNT(*) FROM system_email_outbox\nUNION ALL SELECT 'audit_trail_logs', COUNT(*) FROM audit_trail_logs;`;
-                  navigator.clipboard.writeText(sql);
-                  setCopiedSql(true);
-                  setTimeout(() => setCopiedSql(false), 2000);
-                  notifyBanner('Đã sao chép Query T-SQL kiểm tra 13 bảng vào Clipboard!');
+                  const text = `=== CHỨNG NHẬN KIỂM ĐỊNH TOÀN VẸN HỆ THỐNG ATS ===\nNgày: ${new Date().toLocaleString()}\nHệ thống: Enterprise ATS & Scorecard Platform\nKết quả: 8/8 CHECKS PASSED (100/100)\nCSDL: SQL Server ATS_Enterprise_DB\nTrạng thái: Sẵn sàng bảo vệ đồ án tốt nghiệp.`;
+                  navigator.clipboard.writeText(text);
+                  notifyBanner('Đã sao chép nội dung chứng nhận kiểm định vào Clipboard!');
                 }}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1 font-bold text-blue-700 hover:bg-blue-100"
+                className="cursor-pointer rounded-xl border border-slate-300 bg-white px-3.5 py-1.5 font-bold text-slate-700 hover:bg-slate-100"
               >
-                {copiedSql ? (
-                  <Check className="h-3.5 w-3.5 text-emerald-600" />
-                ) : (
-                  <Copy className="h-3.5 w-3.5" />
-                )}
-                {copiedSql ? 'Đã sao chép T-SQL!' : 'Sao chép Query T-SQL đếm dòng'}
+                Sao chép Chứng nhận
               </button>
-            </div>
-
-            {/* Body */}
-            <div className="flex-1 space-y-3 overflow-y-auto p-6">
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                {SSMS_TABLES.map((t) => {
-                  const rowCount =
-                    t.key === 'departments'
-                      ? store.departments.length
-                      : t.key === 'users'
-                        ? store.users.length
-                        : t.key === 'requisitions'
-                          ? store.requisitions.length
-                          : t.key === 'jobs'
-                            ? store.jobs.length
-                            : t.key === 'stages'
-                              ? store.jobs.reduce((acc, j) => acc + j.stages.length, 0)
-                              : t.key === 'criteria'
-                                ? store.jobs.reduce((acc, j) => acc + j.criteria.length, 0)
-                                : t.key === 'candidates'
-                                  ? store.candidates.length
-                                  : t.key === 'stageLogs'
-                                    ? store.candidates.reduce((acc, c) => acc + c.logs.length, 0)
-                                    : t.key === 'panels'
-                                      ? store.candidates.reduce(
-                                          (acc, c) => acc + c.sheets.length,
-                                          0,
-                                        )
-                                      : t.key === 'scorecards'
-                                        ? store.candidates.reduce(
-                                            (acc, c) => acc + c.sheets.length,
-                                            0,
-                                          )
-                                        : t.key === 'scorecardItems'
-                                          ? store.candidates.reduce(
-                                              (acc, c) =>
-                                                acc +
-                                                c.sheets.reduce(
-                                                  (s, sh) =>
-                                                    s + Object.keys(sh.scores).length,
-                                                  0,
-                                                ),
-                                              0,
-                                            )
-                                          : t.key === 'emailOutbox'
-                                            ? store.emailOutbox.length
-                                            : store.auditLogs.length;
-
-                  return (
-                    <div
-                      key={t.tableName}
-                      className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-slate-50/70 p-4 text-xs"
-                    >
-                      <div>
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2">
-                            <code className="font-mono font-extrabold text-blue-900">
-                              {t.tableName}
-                            </code>
-                            <span className="rounded bg-slate-200 px-1.5 py-0.2 font-mono text-[9px] font-bold text-slate-700">
-                              {t.module}
-                            </span>
-                          </div>
-                          <span className="font-mono font-bold text-emerald-700">
-                            {rowCount} bản ghi
-                          </span>
-                        </div>
-                        <p className="mt-1 font-semibold text-slate-800">{t.name}</p>
-                        <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500">{t.desc}</p>
-                      </div>
-
-                      <div className="mt-3 space-y-0.5 border-t border-slate-200/80 pt-2 font-mono text-[10px] text-slate-600">
-                        <div>
-                          <strong className="text-amber-800">PK:</strong> {t.pk}
-                        </div>
-                        <div>
-                          <strong className="text-indigo-800">FK:</strong> {t.fks.join(', ')}
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Footer */}
-            <div className="flex items-center justify-between border-t border-slate-100 bg-slate-50 px-6 py-3.5 text-xs">
-              <span className="text-[11px] text-slate-500">
-                Tệp kịch bản T-SQL đầy đủ nằm tại:{' '}
-                <code className="font-bold">docs/setup_database_ssms.sql</code>
-              </span>
               <button
                 type="button"
-                onClick={() => setDbSchemaModalOpen(false)}
-                className="cursor-pointer rounded-xl border border-slate-200 bg-white px-4 py-1.5 font-bold text-slate-700 shadow-2xs hover:bg-slate-50 hover:border-slate-300 transition-all active:scale-95"
+                onClick={() => setHealthCheckOpen(false)}
+                className="cursor-pointer rounded-xl bg-emerald-600 px-4 py-1.5 font-bold text-white shadow-xs hover:bg-emerald-500 transition-all active:scale-95"
               >
-                Đóng
+                Hoàn Tất
               </button>
             </div>
           </div>
         </div>
-      )}
+      </AnimatedSpringDialog>
 
       {/* =====================================================================
-          MODAL: EDIT USER & IAM PROFILE
+          MODAL: SQL SERVER 13-TABLE DATABASE SCHEMA INSPECTOR (AnimatedSpringDialog)
          ===================================================================== */}
-      {editingUser && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-          <div className="relative w-full max-w-lg overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl">
-            <div className="flex items-center justify-between border-b border-amber-100 bg-gradient-to-r from-amber-50/90 via-orange-50/50 to-white px-6 py-4">
-              <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-100 text-amber-600 shadow-2xs">
-                  <KeyRound className="h-5 w-5" />
+      <AnimatedSpringDialog
+        open={dbSchemaModalOpen}
+        onOpenChange={setDbSchemaModalOpen}
+        title="Kiến Trúc 13 Bảng Cơ Sở Dữ Liệu SQL Server (ATS_Enterprise_DB)"
+        subtitle="Kịch bản T-SQL 3NF, ràng buộc toàn vẹn khóa ngoại (FK) & dữ liệu mẫu đồng bộ SSMS"
+        maxWidthClass="max-w-4xl"
+        icon={<Database className="h-5 w-5" />}
+        iconClassName="bg-blue-100 text-blue-600"
+      >
+        <div className="space-y-4">
+          {/* Sub-header info bar */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs">
+            <div className="flex flex-wrap items-center gap-3 text-slate-600">
+              <span>
+                Máy chủ: <code className="font-bold text-slate-900">localhost:1433</code>
+              </span>
+              <span>•</span>
+              <span>
+                CSDL: <code className="font-bold text-emerald-700">ATS_Enterprise_DB</code>
+              </span>
+              <span>•</span>
+              <span>
+                Tổng số bảng: <strong className="text-slate-900">13 Bảng thực thể</strong>
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const sql = `USE ATS_Enterprise_DB;\nSELECT 'departments' AS TableName, COUNT(*) AS TotalRows FROM departments\nUNION ALL SELECT 'users', COUNT(*) FROM users\nUNION ALL SELECT 'job_requisitions', COUNT(*) FROM job_requisitions\nUNION ALL SELECT 'jobs', COUNT(*) FROM jobs\nUNION ALL SELECT 'job_stages', COUNT(*) FROM job_stages\nUNION ALL SELECT 'evaluation_criteria', COUNT(*) FROM evaluation_criteria\nUNION ALL SELECT 'candidates', COUNT(*) FROM candidates\nUNION ALL SELECT 'candidate_stage_logs', COUNT(*) FROM candidate_stage_logs\nUNION ALL SELECT 'interview_panels', COUNT(*) FROM interview_panels\nUNION ALL SELECT 'scorecards', COUNT(*) FROM scorecards\nUNION ALL SELECT 'scorecard_items', COUNT(*) FROM scorecard_items\nUNION ALL SELECT 'system_email_outbox', COUNT(*) FROM system_email_outbox\nUNION ALL SELECT 'audit_trail_logs', COUNT(*) FROM audit_trail_logs;`;
+                navigator.clipboard.writeText(sql);
+                setCopiedSql(true);
+                setTimeout(() => setCopiedSql(false), 2000);
+                notifyBanner('Đã sao chép Query T-SQL kiểm tra 13 bảng vào Clipboard!');
+              }}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1 font-bold text-blue-700 hover:bg-blue-100"
+            >
+              {copiedSql ? (
+                <Check className="h-3.5 w-3.5 text-emerald-600" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" />
+              )}
+              {copiedSql ? 'Đã sao chép T-SQL!' : 'Sao chép Query T-SQL đếm dòng'}
+            </button>
+          </div>
+
+          {/* Body */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {SSMS_TABLES.map((t) => {
+              const rowCount =
+                t.key === 'departments'
+                  ? store.departments.length
+                  : t.key === 'users'
+                    ? store.users.length
+                    : t.key === 'requisitions'
+                      ? store.requisitions.length
+                      : t.key === 'jobs'
+                        ? store.jobs.length
+                        : t.key === 'stages'
+                          ? store.jobs.reduce((acc, j) => acc + j.stages.length, 0)
+                          : t.key === 'criteria'
+                            ? store.jobs.reduce((acc, j) => acc + j.criteria.length, 0)
+                            : t.key === 'candidates'
+                              ? store.candidates.length
+                              : t.key === 'stageLogs'
+                                ? store.candidates.reduce((acc, c) => acc + c.logs.length, 0)
+                                : t.key === 'panels'
+                                  ? store.candidates.reduce(
+                                      (acc, c) => acc + c.sheets.length,
+                                      0,
+                                    )
+                                  : t.key === 'scorecards'
+                                    ? store.candidates.reduce(
+                                        (acc, c) => acc + c.sheets.length,
+                                        0,
+                                      )
+                                    : t.key === 'scorecardItems'
+                                      ? store.candidates.reduce(
+                                          (acc, c) =>
+                                            acc +
+                                            c.sheets.reduce(
+                                              (s, sh) => s + Object.keys(sh.scores).length,
+                                              0,
+                                            ),
+                                          0,
+                                        )
+                                      : t.key === 'emailOutbox'
+                                        ? store.emailOutbox.length
+                                        : store.auditLogs.length;
+
+              return (
+                <div
+                  key={t.tableName}
+                  className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-slate-50/70 p-4 text-xs"
+                >
+                  <div>
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <code className="font-mono font-extrabold text-blue-900">
+                          {t.tableName}
+                        </code>
+                        <span className="rounded bg-slate-200 px-1.5 py-0.2 font-mono text-[9px] font-bold text-slate-700">
+                          {t.module}
+                        </span>
+                      </div>
+                      <span className="font-mono font-bold text-emerald-700">
+                        {rowCount} bản ghi
+                      </span>
+                    </div>
+                    <p className="mt-1 font-semibold text-slate-800">{t.name}</p>
+                    <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500">{t.desc}</p>
+                  </div>
+
+                  <div className="mt-3 space-y-0.5 border-t border-slate-200/80 pt-2 font-mono text-[10px] text-slate-600">
+                    <div>
+                      <strong className="text-amber-800">PK:</strong> {t.pk}
+                    </div>
+                    <div>
+                      <strong className="text-indigo-800">FK:</strong> {t.fks.join(', ')}
+                    </div>
+                  </div>
                 </div>
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">
-                    Cập Nhật Hồ Sơ & Phân Quyền Tài Khoản #{editingUser.id}
-                  </h3>
-                  <p className="text-xs text-slate-500 font-mono">{editingUser.email}</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setEditingUser(null)}
-                className="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition-colors"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              );
+            })}
+          </div>
+
+          {/* Footer */}
+          <div className="flex items-center justify-between border-t border-slate-100 pt-3.5 text-xs">
+            <span className="text-[11px] text-slate-500">
+              Tệp kịch bản T-SQL đầy đủ nằm tại:{' '}
+              <code className="font-bold">docs/setup_database_ssms.sql</code>
+            </span>
+            <button
+              type="button"
+              onClick={() => setDbSchemaModalOpen(false)}
+              className="cursor-pointer rounded-xl border border-slate-200 bg-white px-4 py-1.5 font-bold text-slate-700 shadow-2xs hover:bg-slate-50 hover:border-slate-300 transition-all active:scale-95"
+            >
+              Đóng
+            </button>
+          </div>
+        </div>
+      </AnimatedSpringDialog>
+
+      {/* =====================================================================
+          MODAL: EDIT USER & IAM PROFILE (AnimatedSpringDialog)
+         ===================================================================== */}
+      <AnimatedSpringDialog
+        open={Boolean(editingUser)}
+        onOpenChange={(open) => !open && setEditingUser(null)}
+        title={`Cập Nhật Hồ Sơ & Phân Quyền Tài Khoản #${editingUser?.id ?? ''}`}
+        subtitle={editingUser?.email}
+        icon={<KeyRound className="h-5 w-5" />}
+        iconClassName="bg-amber-100 text-amber-600"
+      >
+        {editingUser && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!editUserName.trim() || editUserPassword.length < 6) return;
+              const normPhone = normalizePhoneInput(editUserPhone) || editUserPhone;
+              setStore((prev) => ({
+                ...prev,
+                users: prev.users.map((u) =>
+                  u.id === editingUser.id
+                    ? {
+                        ...u,
+                        fullName: editUserName.trim(),
+                        phone: normPhone,
+                        password: editUserPassword,
+                        role: editUserRole,
+                        department: editUserDept,
+                        status: editUserStatus,
+                      }
+                    : u,
+                ),
+              }));
+              appendAudit(
+                'ADMIN_UPDATE_USER_PROFILE',
+                `Admin cập nhật toàn diện tài khoản ${editingUser.email}: Role=${editUserRole}, Dept=${editUserDept}, Status=${editUserStatus}`,
+              );
+              notifyBanner(`Đã cập nhật hồ sơ tài khoản ${editingUser.email}!`);
+              setEditingUser(null);
+            }}
+            className="space-y-3.5 text-xs"
+          >
+            <div>
+              <label className="block font-bold text-slate-700">Họ và tên nhân sự</label>
+              <input
+                type="text"
+                required
+                value={editUserName}
+                onChange={(e) => setEditUserName(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold focus:border-amber-500 focus:outline-none"
+              />
             </div>
 
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!editUserName.trim() || editUserPassword.length < 6) return;
-                const normPhone = normalizePhoneInput(editUserPhone) || editUserPhone;
-                setStore((prev) => ({
-                  ...prev,
-                  users: prev.users.map((u) =>
-                    u.id === editingUser.id
-                      ? {
-                          ...u,
-                          fullName: editUserName.trim(),
-                          phone: normPhone,
-                          password: editUserPassword,
-                          role: editUserRole,
-                          department: editUserDept,
-                          status: editUserStatus,
-                        }
-                      : u,
-                  ),
-                }));
-                appendAudit(
-                  'ADMIN_UPDATE_USER_PROFILE',
-                  `Admin cập nhật toàn diện tài khoản ${editingUser.email}: Role=${editUserRole}, Dept=${editUserDept}, Status=${editUserStatus}`,
-                );
-                notifyBanner(`Đã cập nhật hồ sơ tài khoản ${editingUser.email}!`);
-                setEditingUser(null);
-              }}
-              className="space-y-3.5 p-6 text-xs"
-            >
+            <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block font-bold text-slate-700">Họ và tên nhân sự</label>
+                <label className="block font-bold text-slate-700">Email (Định danh cố định)</label>
+                <input
+                  type="email"
+                  readOnly
+                  value={editingUser.email}
+                  className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-slate-500"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700">Số điện thoại liên hệ</label>
                 <input
                   type="text"
                   required
-                  value={editUserName}
-                  onChange={(e) => setEditUserName(e.target.value)}
-                  className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold focus:border-amber-500 focus:outline-none"
+                  value={editUserPhone}
+                  onChange={(e) => setEditUserPhone(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-xs focus:border-amber-500 focus:outline-none"
                 />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-bold text-slate-700">Email (Định danh cố định)</label>
-                  <input
-                    type="email"
-                    readOnly
-                    value={editingUser.email}
-                    className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-slate-500"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700">Số điện thoại liên hệ</label>
-                  <input
-                    type="text"
-                    required
-                    value={editUserPhone}
-                    onChange={(e) => setEditUserPhone(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-xs focus:border-amber-500 focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3.5">
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 mb-1">Vai trò (RBAC Role)</label>
-                  <ModernSelect<UserRole>
-                    value={editUserRole}
-                    disabled={editingUser.id === currentUser.id}
-                    onChange={(r) => setEditUserRole(r)}
-                    options={[
-                      { value: 'ADMIN', label: 'ADMIN (Quản trị)', badge: 'ADMIN', badgeColor: 'bg-amber-100 text-amber-900' },
-                      { value: 'HIRING_MANAGER', label: 'HIRING_MANAGER', badge: 'HM', badgeColor: 'bg-emerald-100 text-emerald-900' },
-                      { value: 'HR', label: 'HR RECRUITER', badge: 'HR', badgeColor: 'bg-blue-100 text-blue-900' },
-                      { value: 'INTERVIEWER', label: 'INTERVIEWER', badge: 'INT', badgeColor: 'bg-violet-100 text-violet-900' },
-                      { value: 'CANDIDATE', label: 'CANDIDATE', badge: 'CAND', badgeColor: 'bg-sky-100 text-sky-900' },
-                    ]}
-                    className="w-full"
-                    triggerClassName="w-full rounded-2xl py-2"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 mb-1">Phòng ban</label>
-                  <ModernSelect<string>
-                    value={editUserDept}
-                    disabled={editUserRole === 'CANDIDATE'}
-                    onChange={(dept) => setEditUserDept(dept)}
-                    options={[
-                      { value: 'Executive & IT Governance', label: 'Executive & IT Governance' },
-                      { value: 'People & Talent', label: 'People & Talent' },
-                      { value: 'Ứng viên bên ngoài', label: 'Ứng viên bên ngoài' },
-                      ...store.departments.map((d) => ({
-                        value: d.name,
-                        label: d.name,
-                      })),
-                    ]}
-                    className="w-full"
-                    triggerClassName="w-full rounded-2xl py-2"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3.5">
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 mb-1">Trạng thái tài khoản</label>
-                  <ModernSelect<'ACTIVE' | 'INACTIVE'>
-                    value={editUserStatus}
-                    disabled={editingUser.id === currentUser.id}
-                    onChange={(st) => setEditUserStatus(st)}
-                    options={[
-                      { value: 'ACTIVE', label: 'Đang hoạt động', badge: 'ACTIVE', badgeColor: 'bg-emerald-50 text-emerald-700' },
-                      { value: 'INACTIVE', label: 'Đã khóa', badge: 'INACTIVE', badgeColor: 'bg-red-50 text-red-700' },
-                    ]}
-                    className="w-full"
-                    triggerClassName="w-full rounded-2xl py-2"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700">Mật khẩu mới (≥ 6 ký tự)</label>
-                  <input
-                    type="text"
-                    required
-                    minLength={6}
-                    value={editUserPassword}
-                    onChange={(e) => setEditUserPassword(e.target.value)}
-                    className="mt-1 w-full rounded-2xl border border-slate-200/90 bg-white px-3.5 py-2 font-mono text-xs focus:border-amber-400 focus:outline-none focus:ring-2 focus:ring-amber-400/20"
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center justify-end gap-2.5 border-t border-slate-100 pt-4">
-                <button
-                  type="button"
-                  onClick={() => setEditingUser(null)}
-                  className="cursor-pointer rounded-2xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 transition-all active:scale-95"
-                >
-                  Hủy thao tác
-                </button>
-                <button
-                  type="submit"
-                  className="cursor-pointer rounded-2xl bg-amber-500 px-5 py-2 text-xs font-extrabold text-slate-950 shadow-md shadow-amber-500/20 hover:bg-amber-400 hover:shadow-lg transition-all active:scale-95"
-                >
-                  Lưu Thay Đổi Hồ Sơ
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* =====================================================================
-          MODAL: DELETE USER CONFIRMATION
-         ===================================================================== */}
-      {deleteConfirmUser && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-          <div className="relative w-full max-w-md overflow-hidden rounded-3xl border border-red-200 bg-white p-6 shadow-2xl">
-            <div className="flex items-center gap-3 text-red-600">
-              <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-red-100 text-red-600">
-                <AlertTriangle className="h-6 w-6" />
-              </div>
-              <div>
-                <h3 className="text-base font-bold text-slate-900">Xác Nhận Xóa Tài Khoản</h3>
-                <p className="text-xs text-slate-500">Hành động này không thể hoàn tác</p>
               </div>
             </div>
 
-            <p className="mt-4 text-xs leading-relaxed text-slate-600">
+            <div className="grid grid-cols-2 gap-3.5">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">Vai trò (RBAC Role)</label>
+                <ModernSelect<UserRole>
+                  value={editUserRole}
+                  disabled={editingUser.id === currentUser.id}
+                  onChange={(r) => setEditUserRole(r)}
+                  options={[
+                    { value: 'ADMIN', label: 'ADMIN (Quản trị)', badge: 'ADMIN', badgeColor: 'bg-amber-100 text-amber-900' },
+                    { value: 'HIRING_MANAGER', label: 'HIRING_MANAGER', badge: 'HM', badgeColor: 'bg-emerald-100 text-emerald-900' },
+                    { value: 'HR', label: 'HR RECRUITER', badge: 'HR', badgeColor: 'bg-blue-100 text-blue-900' },
+                    { value: 'INTERVIEWER', label: 'INTERVIEWER', badge: 'INT', badgeColor: 'bg-violet-100 text-violet-900' },
+                    { value: 'CANDIDATE', label: 'CANDIDATE', badge: 'CAND', badgeColor: 'bg-sky-100 text-sky-900' },
+                  ]}
+                  className="w-full"
+                  triggerClassName="w-full rounded-2xl py-2"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">Phòng ban</label>
+                <ModernSelect<string>
+                  value={editUserDept}
+                  disabled={editUserRole === 'CANDIDATE'}
+                  onChange={(dept) => setEditUserDept(dept)}
+                  options={[
+                    { value: 'Executive & IT Governance', label: 'Executive & IT Governance' },
+                    { value: 'People & Talent', label: 'People & Talent' },
+                    { value: 'Ứng viên bên ngoài', label: 'Ứng viên bên ngoài' },
+                    ...store.departments.map((d) => ({
+                      value: d.name,
+                      label: d.name,
+                    })),
+                  ]}
+                  className="w-full"
+                  triggerClassName="w-full rounded-2xl py-2"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3.5">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">Trạng thái tài khoản</label>
+                <ModernSelect<'ACTIVE' | 'INACTIVE'>
+                  value={editUserStatus}
+                  disabled={editingUser.id === currentUser.id}
+                  onChange={(st) => setEditUserStatus(st)}
+                  options={[
+                    { value: 'ACTIVE', label: 'Đang hoạt động', badge: 'ACTIVE', badgeColor: 'bg-emerald-50 text-emerald-700' },
+                    { value: 'INACTIVE', label: 'Đã khóa', badge: 'INACTIVE', badgeColor: 'bg-red-50 text-red-700' },
+                  ]}
+                  className="w-full"
+                  triggerClassName="w-full rounded-2xl py-2"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700">Mật khẩu mới (≥ 6 ký tự)</label>
+                <input
+                  type="text"
+                  required
+                  minLength={6}
+                  value={editUserPassword}
+                  onChange={(e) => setEditUserPassword(e.target.value)}
+                  className="mt-1 w-full rounded-2xl border border-slate-200/90 bg-white px-3.5 py-2 font-mono text-xs focus:border-amber-400 focus:outline-none focus:ring-2 focus:ring-amber-400/20"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 border-t border-slate-100 pt-4">
+              <button
+                type="button"
+                onClick={() => setEditingUser(null)}
+                className="cursor-pointer rounded-2xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 transition-all active:scale-95"
+              >
+                Hủy thao tác
+              </button>
+              <button
+                type="submit"
+                className="cursor-pointer rounded-2xl bg-amber-500 px-5 py-2 text-xs font-extrabold text-slate-950 shadow-md shadow-amber-500/20 hover:bg-amber-400 hover:shadow-lg transition-all active:scale-95"
+              >
+                Lưu Thay Đổi Hồ Sơ
+              </button>
+            </div>
+          </form>
+        )}
+      </AnimatedSpringDialog>
+
+      {/* =====================================================================
+          MODAL: DELETE USER CONFIRMATION (AnimatedSpringDialog)
+         ===================================================================== */}
+      <AnimatedSpringDialog
+        open={Boolean(deleteConfirmUser)}
+        onOpenChange={(open) => !open && setDeleteConfirmUser(null)}
+        title="Xác Nhận Xóa Tài Khoản"
+        subtitle="Hành động này không thể hoàn tác"
+        maxWidthClass="max-w-md"
+        icon={<AlertTriangle className="h-5 w-5" />}
+        iconClassName="bg-red-100 text-red-600"
+      >
+        {deleteConfirmUser && (
+          <div className="space-y-4">
+            <p className="text-xs leading-relaxed text-slate-600">
               Bạn có chắc chắn muốn xóa tài khoản của{' '}
               <strong className="text-slate-900">{deleteConfirmUser.fullName}</strong> (
               <code className="font-mono text-slate-700">{deleteConfirmUser.email}</code>) với vai trò{' '}
@@ -4204,7 +4133,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
               Toàn bộ thao tác xóa sẽ được ghi nhận vào nhật ký kiểm toán hệ thống.
             </p>
 
-            <div className="mt-6 flex items-center justify-end gap-2 border-t border-slate-100 pt-4 text-xs">
+            <div className="flex items-center justify-end gap-2 border-t border-slate-100 pt-4 text-xs">
               <button
                 type="button"
                 onClick={() => setDeleteConfirmUser(null)}
@@ -4232,31 +4161,30 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
               </button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </AnimatedSpringDialog>
 
       {/* =====================================================================
-          MODAL: DELETE DEPARTMENT CONFIRMATION
+          MODAL: DELETE DEPARTMENT CONFIRMATION (AnimatedSpringDialog)
          ===================================================================== */}
-      {deleteConfirmDept && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-          <div className="relative w-full max-w-md overflow-hidden rounded-3xl border border-red-200 bg-white p-6 shadow-2xl">
-            <div className="flex items-center gap-3 text-red-600">
-              <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-red-100 text-red-600">
-                <AlertTriangle className="h-6 w-6" />
-              </div>
-              <div>
-                <h3 className="text-base font-bold text-slate-900">Xác Nhận Xóa Phòng Ban</h3>
-                <p className="text-xs text-slate-500">Hành động này không thể hoàn tác</p>
-              </div>
-            </div>
-
-            <p className="mt-4 text-xs leading-relaxed text-slate-600">
-              Bạn có chắc chắn muốn xóa phòng ban <strong className="text-slate-900">"{deleteConfirmDept.name}"</strong>?
+      <AnimatedSpringDialog
+        open={Boolean(deleteConfirmDept)}
+        onOpenChange={(open) => !open && setDeleteConfirmDept(null)}
+        title="Xác Nhận Xóa Phòng Ban"
+        subtitle="Hành động này không thể hoàn tác"
+        maxWidthClass="max-w-md"
+        icon={<AlertTriangle className="h-5 w-5" />}
+        iconClassName="bg-red-100 text-red-600"
+      >
+        {deleteConfirmDept && (
+          <div className="space-y-4">
+            <p className="text-xs leading-relaxed text-slate-600">
+              Bạn có chắc chắn muốn xóa phòng ban{' '}
+              <strong className="text-slate-900">"{deleteConfirmDept.name}"</strong>?
               Phòng ban này hiện không có tài khoản nhân sự và không có chiến dịch tuyển dụng nào đang hoạt động.
             </p>
 
-            <div className="mt-6 flex items-center justify-end gap-2 border-t border-slate-100 pt-4 text-xs">
+            <div className="flex items-center justify-end gap-2 border-t border-slate-100 pt-4 text-xs">
               <button
                 type="button"
                 onClick={() => setDeleteConfirmDept(null)}
@@ -4282,292 +4210,267 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
               </button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </AnimatedSpringDialog>
 
       {/* =====================================================================
-          MODAL: CLEAR AUDIT LOGS CONFIRMATION
+          MODAL: CLEAR AUDIT LOGS CONFIRMATION (AnimatedSpringDialog)
          ===================================================================== */}
-      {clearAuditConfirmOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-          <div className="relative w-full max-w-md overflow-hidden rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl">
-            <div className="flex items-center gap-3 text-amber-600">
-              <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-amber-100 text-amber-600">
-                <Trash2 className="h-6 w-6" />
-              </div>
-              <div>
-                <h3 className="text-base font-bold text-slate-900">Khởi Tạo Lại Nhật Ký Kiểm Toán</h3>
-                <p className="text-xs text-slate-500">Dọn dẹp lịch sử và mở phiên kiểm toán mới</p>
-              </div>
-            </div>
+      <AnimatedSpringDialog
+        open={clearAuditConfirmOpen}
+        onOpenChange={setClearAuditConfirmOpen}
+        title="Khởi Tạo Lại Nhật Ký Kiểm Toán"
+        subtitle="Dọn dẹp lịch sử và mở phiên kiểm toán mới"
+        maxWidthClass="max-w-md"
+        icon={<Trash2 className="h-5 w-5" />}
+        iconClassName="bg-amber-100 text-amber-600"
+      >
+        <div className="space-y-4">
+          <p className="text-xs leading-relaxed text-slate-600">
+            Bạn có chắc chắn muốn xóa {store.auditLogs.length} bản ghi lịch sử kiểm toán hiện tại?
+            Hệ thống sẽ dọn dẹp các sự kiện cũ và ghi nhận một bản ghi khởi tạo phiên kiểm toán mới
+            do <strong>{currentUser.fullName}</strong> thực hiện.
+          </p>
 
-            <p className="mt-4 text-xs leading-relaxed text-slate-600">
-              Bạn có chắc chắn muốn xóa {store.auditLogs.length} bản ghi lịch sử kiểm toán hiện tại?
-              Hệ thống sẽ dọn dẹp các sự kiện cũ và ghi nhận một bản ghi khởi tạo phiên kiểm toán mới
-              do <strong>{currentUser.fullName}</strong> thực hiện.
-            </p>
-
-            <div className="mt-6 flex items-center justify-end gap-2 border-t border-slate-100 pt-4 text-xs">
-              <button
-                type="button"
-                onClick={() => setClearAuditConfirmOpen(false)}
-                className="cursor-pointer rounded-xl border border-slate-200 px-4 py-2 font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                Hủy bỏ
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const nowTs = new Date().toISOString().slice(0, 19).replace('T', ' ');
-                  setStore((prev) => ({
-                    ...prev,
-                    auditLogs: [
-                      {
-                        id: Date.now(),
-                        time: nowTs,
-                        actorName: currentUser.fullName,
-                        actorRole: currentUser.role,
-                        action: 'ADMIN_CLEAR_AUDIT_LOGS',
-                        detail: `Admin khởi tạo phiên kiểm toán mới và dọn dẹp ${prev.auditLogs.length} bản ghi cũ.`,
-                      },
-                    ],
-                  }));
-                  notifyBanner('Đã khởi tạo phiên nhật ký kiểm toán mới thành công!');
-                  setClearAuditConfirmOpen(false);
-                }}
-                className="cursor-pointer rounded-xl bg-amber-600 px-4 py-2 font-bold text-white hover:bg-amber-700"
-              >
-                Xác Nhận Dọn Dẹp
-              </button>
-            </div>
+          <div className="flex items-center justify-end gap-2 border-t border-slate-100 pt-4 text-xs">
+            <button
+              type="button"
+              onClick={() => setClearAuditConfirmOpen(false)}
+              className="cursor-pointer rounded-xl border border-slate-200 px-4 py-2 font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Hủy bỏ
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const nowTs = new Date().toISOString().slice(0, 19).replace('T', ' ');
+                setStore((prev) => ({
+                  ...prev,
+                  auditLogs: [
+                    {
+                      id: Date.now(),
+                      time: nowTs,
+                      actorName: currentUser.fullName,
+                      actorRole: currentUser.role,
+                      action: 'ADMIN_CLEAR_AUDIT_LOGS',
+                      detail: `Admin khởi tạo phiên kiểm toán mới và dọn dẹp ${prev.auditLogs.length} bản ghi cũ.`,
+                    },
+                  ],
+                }));
+                notifyBanner('Đã khởi tạo phiên nhật ký kiểm toán mới thành công!');
+                setClearAuditConfirmOpen(false);
+              }}
+              className="cursor-pointer rounded-xl bg-amber-600 px-4 py-2 font-bold text-white hover:bg-amber-700"
+            >
+              Xác Nhận Dọn Dẹp
+            </button>
           </div>
         </div>
-      )}
+      </AnimatedSpringDialog>
 
       {/* =====================================================================
-          MODAL: CREATE USER & IAM PROVISIONING
+          MODAL: CREATE USER & IAM PROVISIONING (AnimatedSpringDialog)
          ===================================================================== */}
-      {isCreateUserOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-          <div className="relative w-full max-w-2xl overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl">
-            <div className="flex items-center justify-between border-b border-amber-100 bg-gradient-to-r from-amber-50/90 via-orange-50/50 to-white px-6 py-4">
-              <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-100 text-amber-600 shadow-2xs">
-                  <UserPlus className="h-5 w-5" />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">
-                    Cấp Mới Tài Khoản & Gán Quyền Truy Cập (IAM Provisioning)
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    Khởi tạo tài khoản nhân sự mới theo chuẩn Strict 5-Role RBAC (S1.2, S1.3)
-                  </p>
-                </div>
-              </div>
+      <AnimatedSpringDialog
+        open={isCreateUserOpen}
+        onOpenChange={setIsCreateUserOpen}
+        title="Cấp Mới Tài Khoản & Gán Quyền Truy Cập (IAM Provisioning)"
+        subtitle="Khởi tạo tài khoản nhân sự mới theo chuẩn Strict 5-Role RBAC (S1.2, S1.3)"
+        maxWidthClass="max-w-2xl"
+        icon={<UserPlus className="h-5 w-5" />}
+        iconClassName="bg-amber-100 text-amber-600"
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const normEmail = normalizeEmailInput(newUserEmail);
+            const normPhone = normalizePhoneInput(newUserPhone) || '0909888777';
+            if (!newUserName.trim() || !normEmail || newUserPassword.length < 6) return;
+            if (store.users.some((u) => normalizeEmailInput(u.email) === normEmail)) {
+              onTriggerViolation({
+                code: 'USER_EMAIL_TAKEN',
+                message: `Email "${normEmail}" đã tồn tại trong hệ thống (HTTP 409 — S1.2).`,
+                candidateName: newUserName.trim(),
+                fromStageName: 'Admin IAM Create',
+                toStageName: newUserRole,
+              });
+              return;
+            }
+            const created: AccountUser = {
+              id: Date.now(),
+              fullName: newUserName.trim(),
+              email: normEmail,
+              phone: normPhone,
+              password: newUserPassword,
+              role: newUserRole,
+              department: newUserRole === 'CANDIDATE' ? 'Ứng viên bên ngoài' : newUserDept,
+              status: 'ACTIVE',
+            };
+            setStore((prev) => ({
+              ...prev,
+              users: [...prev.users, created],
+            }));
+            appendAudit(
+              'ADMIN_CREATE_USER',
+              `Tạo tài khoản ${created.email} (Role: ${created.role}, Phòng ban: ${created.department})`,
+            );
+            notifyBanner(
+              `Đã tạo tài khoản "${created.fullName}" (${created.email}) với Role ${created.role}!`,
+            );
+            setNewUserName('');
+            setNewUserEmail('');
+            setNewUserPhone('');
+            setNewUserPassword('Password@123');
+            setIsCreateUserOpen(false);
+          }}
+          className="space-y-4 text-xs"
+        >
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700">
+                Họ và tên nhân sự <span className="text-red-500">*</span>
+              </label>
+              <input
+                type="text"
+                required
+                value={newUserName}
+                onChange={(e) => setNewUserName(e.target.value)}
+                placeholder="Ví dụ: Nguyễn Văn A"
+                className="mt-1 w-full rounded-2xl border border-slate-200/90 bg-white px-3.5 py-2 text-xs text-slate-900 shadow-2xs transition-all focus:border-amber-400 focus:outline-none focus:ring-2 focus:ring-amber-400/20"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700">
+                Email đăng nhập <span className="text-red-500">*</span>
+              </label>
+              <input
+                type="email"
+                required
+                value={newUserEmail}
+                onChange={(e) => setNewUserEmail(e.target.value)}
+                placeholder="user@ats.local"
+                className="mt-1 w-full rounded-2xl border border-slate-200/90 bg-white px-3.5 py-2 font-mono text-xs text-slate-900 shadow-2xs transition-all focus:border-amber-400 focus:outline-none focus:ring-2 focus:ring-amber-400/20"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700">
+                Số điện thoại liên hệ
+              </label>
+              <input
+                type="text"
+                value={newUserPhone}
+                onChange={(e) => setNewUserPhone(e.target.value)}
+                placeholder="0909888777"
+                className="mt-1 w-full rounded-2xl border border-slate-200/90 bg-white px-3.5 py-2 font-mono text-xs text-slate-900 shadow-2xs transition-all focus:border-amber-400 focus:outline-none focus:ring-2 focus:ring-amber-400/20"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                Vai trò được cấp (RBAC Role) <span className="text-red-500">*</span>
+              </label>
+              <ModernSelect<UserRole>
+                value={newUserRole}
+                onChange={(r) => setNewUserRole(r)}
+                options={[
+                  { value: 'HR', label: 'HR (Chuyên viên Tuyển dụng)', badge: 'HR', badgeColor: 'bg-blue-100 text-blue-900' },
+                  { value: 'HIRING_MANAGER', label: 'HIRING_MANAGER (Trưởng bộ phận)', badge: 'HM', badgeColor: 'bg-emerald-100 text-emerald-900' },
+                  { value: 'INTERVIEWER', label: 'INTERVIEWER (Giám khảo)', badge: 'INT', badgeColor: 'bg-violet-100 text-violet-900' },
+                  { value: 'ADMIN', label: 'ADMIN (Quản trị viên)', badge: 'ADMIN', badgeColor: 'bg-amber-100 text-amber-900' },
+                  { value: 'CANDIDATE', label: 'CANDIDATE (Ứng viên)', badge: 'CAND', badgeColor: 'bg-sky-100 text-sky-900' },
+                ]}
+                className="w-full"
+                triggerClassName="w-full rounded-2xl py-2"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                Phòng ban trực thuộc
+              </label>
+              <ModernSelect<string>
+                value={newUserDept}
+                disabled={newUserRole === 'CANDIDATE'}
+                onChange={(dept) => setNewUserDept(dept)}
+                options={[
+                  { value: 'Executive & IT Governance', label: 'Executive & IT Governance' },
+                  { value: 'People & Talent', label: 'People & Talent' },
+                  ...store.departments.map((d) => ({
+                    value: d.name,
+                    label: d.name,
+                  })),
+                ]}
+                className="w-full"
+                triggerClassName="w-full rounded-2xl py-2"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700">
+                Mật khẩu khởi tạo (≥ 6 ký tự)
+              </label>
+              <input
+                type="text"
+                required
+                value={newUserPassword}
+                onChange={(e) => setNewUserPassword(e.target.value)}
+                placeholder="Mật khẩu (≥ 6 ký tự)"
+                className="mt-1 w-full rounded-2xl border border-slate-200/90 bg-white px-3.5 py-2 font-mono text-xs text-slate-900 shadow-2xs transition-all focus:border-amber-400 focus:outline-none focus:ring-2 focus:ring-amber-400/20"
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between border-t border-slate-100 pt-4">
+            <span className="text-[11px] text-slate-400">
+              Mật khẩu mặc định: <code className="font-bold text-slate-700">Password@123</code>
+            </span>
+            <div className="flex items-center gap-2.5">
               <button
                 type="button"
                 onClick={() => setIsCreateUserOpen(false)}
-                className="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition-colors"
+                className="cursor-pointer rounded-2xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 transition-all active:scale-95"
               >
-                <X className="h-4 w-4" />
+                Hủy thao tác
+              </button>
+              <button
+                type="submit"
+                className="cursor-pointer rounded-2xl bg-amber-500 px-5 py-2 text-xs font-extrabold text-slate-950 shadow-md shadow-amber-500/20 hover:bg-amber-400 hover:shadow-lg transition-all active:scale-95"
+              >
+                Cấp Mới & Kích Hoạt Tài Khoản
               </button>
             </div>
-
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                const normEmail = normalizeEmailInput(newUserEmail);
-                const normPhone = normalizePhoneInput(newUserPhone) || '0909888777';
-                if (!newUserName.trim() || !normEmail || newUserPassword.length < 6) return;
-                if (store.users.some((u) => normalizeEmailInput(u.email) === normEmail)) {
-                  onTriggerViolation({
-                    code: 'USER_EMAIL_TAKEN',
-                    message: `Email "${normEmail}" đã tồn tại trong hệ thống (HTTP 409 — S1.2).`,
-                    candidateName: newUserName.trim(),
-                    fromStageName: 'Admin IAM Create',
-                    toStageName: newUserRole,
-                  });
-                  return;
-                }
-                const created: AccountUser = {
-                  id: Date.now(),
-                  fullName: newUserName.trim(),
-                  email: normEmail,
-                  phone: normPhone,
-                  password: newUserPassword,
-                  role: newUserRole,
-                  department: newUserRole === 'CANDIDATE' ? 'Ứng viên bên ngoài' : newUserDept,
-                  status: 'ACTIVE',
-                };
-                setStore((prev) => ({
-                  ...prev,
-                  users: [...prev.users, created],
-                }));
-                appendAudit(
-                  'ADMIN_CREATE_USER',
-                  `Tạo tài khoản ${created.email} (Role: ${created.role}, Phòng ban: ${created.department})`,
-                );
-                notifyBanner(
-                  `Đã tạo tài khoản "${created.fullName}" (${created.email}) với Role ${created.role}!`,
-                );
-                setNewUserName('');
-                setNewUserEmail('');
-                setNewUserPhone('');
-                setNewUserPassword('Password@123');
-                setIsCreateUserOpen(false);
-              }}
-              className="space-y-4 p-6 text-xs"
-            >
-              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700">
-                    Họ và tên nhân sự <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={newUserName}
-                    onChange={(e) => setNewUserName(e.target.value)}
-                    placeholder="Ví dụ: Nguyễn Văn A"
-                    className="mt-1 w-full rounded-2xl border border-slate-200/90 bg-white px-3.5 py-2 text-xs text-slate-900 shadow-2xs transition-all focus:border-amber-400 focus:outline-none focus:ring-2 focus:ring-amber-400/20"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700">
-                    Email đăng nhập <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="email"
-                    required
-                    value={newUserEmail}
-                    onChange={(e) => setNewUserEmail(e.target.value)}
-                    placeholder="user@ats.local"
-                    className="mt-1 w-full rounded-2xl border border-slate-200/90 bg-white px-3.5 py-2 font-mono text-xs text-slate-900 shadow-2xs transition-all focus:border-amber-400 focus:outline-none focus:ring-2 focus:ring-amber-400/20"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700">
-                    Số điện thoại liên hệ
-                  </label>
-                  <input
-                    type="text"
-                    value={newUserPhone}
-                    onChange={(e) => setNewUserPhone(e.target.value)}
-                    placeholder="0909888777"
-                    className="mt-1 w-full rounded-2xl border border-slate-200/90 bg-white px-3.5 py-2 font-mono text-xs text-slate-900 shadow-2xs transition-all focus:border-amber-400 focus:outline-none focus:ring-2 focus:ring-amber-400/20"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                    Vai trò được cấp (RBAC Role) <span className="text-red-500">*</span>
-                  </label>
-                  <ModernSelect<UserRole>
-                    value={newUserRole}
-                    onChange={(r) => setNewUserRole(r)}
-                    options={[
-                      { value: 'HR', label: 'HR (Chuyên viên Tuyển dụng)', badge: 'HR', badgeColor: 'bg-blue-100 text-blue-900' },
-                      { value: 'HIRING_MANAGER', label: 'HIRING_MANAGER (Trưởng bộ phận)', badge: 'HM', badgeColor: 'bg-emerald-100 text-emerald-900' },
-                      { value: 'INTERVIEWER', label: 'INTERVIEWER (Giám khảo)', badge: 'INT', badgeColor: 'bg-violet-100 text-violet-900' },
-                      { value: 'ADMIN', label: 'ADMIN (Quản trị viên)', badge: 'ADMIN', badgeColor: 'bg-amber-100 text-amber-900' },
-                      { value: 'CANDIDATE', label: 'CANDIDATE (Ứng viên)', badge: 'CAND', badgeColor: 'bg-sky-100 text-sky-900' },
-                    ]}
-                    className="w-full"
-                    triggerClassName="w-full rounded-2xl py-2"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                    Phòng ban trực thuộc
-                  </label>
-                  <ModernSelect<string>
-                    value={newUserDept}
-                    disabled={newUserRole === 'CANDIDATE'}
-                    onChange={(dept) => setNewUserDept(dept)}
-                    options={[
-                      { value: 'Executive & IT Governance', label: 'Executive & IT Governance' },
-                      { value: 'People & Talent', label: 'People & Talent' },
-                      ...store.departments.map((d) => ({
-                        value: d.name,
-                        label: d.name,
-                      })),
-                    ]}
-                    className="w-full"
-                    triggerClassName="w-full rounded-2xl py-2"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700">
-                    Mật khẩu khởi tạo (≥ 6 ký tự)
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={newUserPassword}
-                    onChange={(e) => setNewUserPassword(e.target.value)}
-                    placeholder="Mật khẩu (≥ 6 ký tự)"
-                    className="mt-1 w-full rounded-2xl border border-slate-200/90 bg-white px-3.5 py-2 font-mono text-xs text-slate-900 shadow-2xs transition-all focus:border-amber-400 focus:outline-none focus:ring-2 focus:ring-amber-400/20"
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between border-t border-slate-100 pt-4">
-                <span className="text-[11px] text-slate-400">
-                  Mật khẩu mặc định: <code className="font-bold text-slate-700">Password@123</code>
-                </span>
-                <div className="flex items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setIsCreateUserOpen(false)}
-                    className="cursor-pointer rounded-2xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 transition-all active:scale-95"
-                  >
-                    Hủy thao tác
-                  </button>
-                  <button
-                    type="submit"
-                    className="cursor-pointer rounded-2xl bg-amber-500 px-5 py-2 text-xs font-extrabold text-slate-950 shadow-md shadow-amber-500/20 hover:bg-amber-400 hover:shadow-lg transition-all active:scale-95"
-                  >
-                    Cấp Mới & Kích Hoạt Tài Khoản
-                  </button>
-                </div>
-              </div>
-            </form>
           </div>
-        </div>
-      )}
+        </form>
+      </AnimatedSpringDialog>
 
       {/* =====================================================================
-          MODAL: RESET PASSWORD CONFIRMATION
+          MODAL: RESET PASSWORD CONFIRMATION (AnimatedSpringDialog)
          ===================================================================== */}
-      {resetConfirmUser && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-          <div className="relative w-full max-w-md overflow-hidden rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl">
-            <div className="flex items-center gap-3 text-amber-600">
-              <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-amber-100 text-amber-600">
-                <RefreshCw className="h-6 w-6" />
-              </div>
-              <div>
-                <h3 className="text-base font-bold text-slate-900">Đặt Lại Mật Khẩu Tài Khoản</h3>
-                <p className="text-xs text-slate-500">Khôi phục mật khẩu mặc định an toàn</p>
-              </div>
-            </div>
-
-            <p className="mt-4 text-xs leading-relaxed text-slate-600">
+      <AnimatedSpringDialog
+        open={Boolean(resetConfirmUser)}
+        onOpenChange={(open) => !open && setResetConfirmUser(null)}
+        title="Đặt Lại Mật Khẩu Tài Khoản"
+        subtitle="Khôi phục mật khẩu mặc định an toàn"
+        maxWidthClass="max-w-md"
+        icon={<RefreshCw className="h-5 w-5" />}
+        iconClassName="bg-amber-100 text-amber-600"
+      >
+        {resetConfirmUser && (
+          <div className="space-y-4">
+            <p className="text-xs leading-relaxed text-slate-600">
               Bạn có chắc chắn muốn đặt lại mật khẩu cho nhân sự{' '}
               <strong className="text-slate-900">{resetConfirmUser.fullName}</strong> (
               <code className="font-mono text-slate-700">{resetConfirmUser.email}</code>)?
             </p>
 
-            <div className="mt-3 rounded-2xl border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-900">
+            <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-900">
               <p className="font-semibold">Mật khẩu mới sau khi đặt lại:</p>
               <code className="mt-1 block font-mono text-sm font-extrabold text-slate-900">
                 Password@123
               </code>
             </div>
 
-            <div className="mt-6 flex items-center justify-end gap-2 border-t border-slate-100 pt-4 text-xs">
+            <div className="flex items-center justify-end gap-2 border-t border-slate-100 pt-4 text-xs">
               <button
                 type="button"
                 onClick={() => setResetConfirmUser(null)}
@@ -4601,41 +4504,38 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
               </button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </AnimatedSpringDialog>
 
       {/* =====================================================================
-          MODAL: CHANGE USER STATUS CONFIRMATION
+          MODAL: CHANGE USER STATUS CONFIRMATION (AnimatedSpringDialog)
          ===================================================================== */}
-      {statusConfirmUser && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-          <div className="relative w-full max-w-md overflow-hidden rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl">
-            <div className="flex items-center gap-3">
-              <div
-                className={cn(
-                  'flex h-11 w-11 items-center justify-center rounded-2xl',
-                  statusConfirmUser.nextStatus === 'INACTIVE'
-                    ? 'bg-amber-100 text-amber-600'
-                    : 'bg-emerald-100 text-emerald-600',
-                )}
-              >
-                {statusConfirmUser.nextStatus === 'INACTIVE' ? (
-                  <Lock className="h-6 w-6" />
-                ) : (
-                  <Unlock className="h-6 w-6" />
-                )}
-              </div>
-              <div>
-                <h3 className="text-base font-bold text-slate-900">
-                  {statusConfirmUser.nextStatus === 'INACTIVE'
-                    ? 'Khóa Quyền Truy Cập Tài Khoản'
-                    : 'Mở Khóa Tài Khoản Nhân Sự'}
-                </h3>
-                <p className="text-xs text-slate-500">Chính sách IAM & Phân quyền RBAC S1.3</p>
-              </div>
-            </div>
-
-            <p className="mt-4 text-xs leading-relaxed text-slate-600">
+      <AnimatedSpringDialog
+        open={Boolean(statusConfirmUser)}
+        onOpenChange={(open) => !open && setStatusConfirmUser(null)}
+        title={
+          statusConfirmUser?.nextStatus === 'INACTIVE'
+            ? 'Khóa Quyền Truy Cập Tài Khoản'
+            : 'Mở Khóa Tài Khoản Nhân Sự'
+        }
+        subtitle="Chính sách IAM & Phân quyền RBAC S1.3"
+        maxWidthClass="max-w-md"
+        icon={
+          statusConfirmUser?.nextStatus === 'INACTIVE' ? (
+            <Lock className="h-5 w-5" />
+          ) : (
+            <Unlock className="h-5 w-5" />
+          )
+        }
+        iconClassName={
+          statusConfirmUser?.nextStatus === 'INACTIVE'
+            ? 'bg-amber-100 text-amber-600'
+            : 'bg-emerald-100 text-emerald-600'
+        }
+      >
+        {statusConfirmUser && (
+          <div className="space-y-4">
+            <p className="text-xs leading-relaxed text-slate-600">
               Bạn có chắc chắn muốn {statusConfirmUser.nextStatus === 'INACTIVE' ? 'khóa' : 'mở khóa'}{' '}
               tài khoản của{' '}
               <strong className="text-slate-900">{statusConfirmUser.user.fullName}</strong> (
@@ -4647,7 +4547,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
               )}
             </p>
 
-            <div className="mt-6 flex items-center justify-end gap-2 border-t border-slate-100 pt-4 text-xs">
+            <div className="flex items-center justify-end gap-2 border-t border-slate-100 pt-4 text-xs">
               <button
                 type="button"
                 onClick={() => setStatusConfirmUser(null)}
@@ -4688,278 +4588,242 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
               </button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </AnimatedSpringDialog>
 
       {/* =====================================================================
-          MODAL: CREATE DEPARTMENT
+          MODAL: CREATE DEPARTMENT (AnimatedSpringDialog)
          ===================================================================== */}
-      {isCreateDeptOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-          <div className="relative w-full max-w-lg overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl">
-            <div className="flex items-center justify-between border-b border-amber-100 bg-gradient-to-r from-amber-50/90 via-orange-50/50 to-white px-6 py-4">
-              <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-100 text-amber-600 shadow-2xs">
-                  <Building2 className="h-5 w-5" />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">
-                    Thêm Phòng Ban Mới (Tổ chức doanh nghiệp)
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    Khởi tạo phòng ban và chỉ định Trưởng bộ phận phụ trách
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsCreateDeptOpen(false)}
-                className="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition-colors"
-              >
-                <X className="h-4 w-4" />
-              </button>
+      <AnimatedSpringDialog
+        open={isCreateDeptOpen}
+        onOpenChange={setIsCreateDeptOpen}
+        title="Thêm Phòng Ban Mới (Tổ chức doanh nghiệp)"
+        subtitle="Khởi tạo phòng ban và chỉ định Trưởng bộ phận phụ trách"
+        maxWidthClass="max-w-lg"
+        icon={<Building2 className="h-5 w-5" />}
+        iconClassName="bg-amber-100 text-amber-600"
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const cleanName = newDeptName.trim();
+            if (!cleanName) return;
+            if (
+              store.departments.some(
+                (d) => d.name.toLowerCase() === cleanName.toLowerCase(),
+              )
+            ) {
+              onTriggerViolation({
+                code: 'DUPLICATE_DEPT_NAME',
+                message: `Phòng ban "${cleanName}" đã tồn tại trong tổ chức.`,
+                candidateName: cleanName,
+                fromStageName: 'Create Department',
+                toStageName: 'Department List',
+              });
+              return;
+            }
+            setStore((prev) => ({
+              ...prev,
+              departments: [
+                ...prev.departments,
+                {
+                  id: Date.now(),
+                  name: cleanName,
+                  managerName: newDeptManager,
+                  memberCount: 1,
+                  openRequisitions: 0,
+                },
+              ],
+            }));
+            appendAudit(
+              'CREATE_DEPARTMENT',
+              `Tạo phòng ban "${cleanName}" (Hiring Manager: ${newDeptManager})`,
+            );
+            notifyBanner(`Đã tạo phòng ban "${cleanName}" thành công!`);
+            setNewDeptName('');
+            setIsCreateDeptOpen(false);
+          }}
+          className="space-y-4 text-xs"
+        >
+          <div>
+            <label className="block text-[11px] font-bold text-slate-700">
+              Tên Phòng ban mới <span className="text-red-500">*</span>
+            </label>
+            <input
+              type="text"
+              required
+              value={newDeptName}
+              onChange={(e) => setNewDeptName(e.target.value)}
+              placeholder="Ví dụ: Cyber Security & Cloud"
+              className="mt-1 w-full rounded-2xl border border-slate-200/90 bg-white px-3.5 py-2 text-xs shadow-2xs transition-all focus:border-amber-400 focus:outline-none focus:ring-2 focus:ring-amber-400/20"
+            />
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold text-slate-700 mb-1">
+              Chỉ định Trưởng bộ phận (Hiring Manager) <span className="text-red-500">*</span>
+            </label>
+            <ModernSelect<string>
+              value={newDeptManager}
+              onChange={(val) => setNewDeptManager(val)}
+              options={store.users
+                .filter(
+                  (u) =>
+                    u.role === 'HIRING_MANAGER' ||
+                    u.role === 'ADMIN' ||
+                    u.role === 'INTERVIEWER',
+                )
+                .map((u) => ({
+                  value: u.fullName,
+                  label: `${u.fullName} (${u.role})`,
+                  badge: u.role,
+                  badgeColor:
+                    u.role === 'HIRING_MANAGER'
+                      ? 'bg-emerald-100 text-emerald-900'
+                      : u.role === 'ADMIN'
+                        ? 'bg-amber-100 text-amber-900'
+                        : 'bg-violet-100 text-violet-900',
+                }))}
+              className="w-full"
+              triggerClassName="w-full rounded-2xl py-2"
+            />
+          </div>
+
+          <div className="flex items-center justify-end gap-2.5 border-t border-slate-100 pt-4">
+            <button
+              type="button"
+              onClick={() => setIsCreateDeptOpen(false)}
+              className="cursor-pointer rounded-2xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 transition-all active:scale-95"
+            >
+              Hủy thao tác
+            </button>
+            <button
+              type="submit"
+              className="cursor-pointer rounded-2xl bg-amber-500 px-5 py-2 text-xs font-extrabold text-slate-950 shadow-md shadow-amber-500/20 hover:bg-amber-400 hover:shadow-lg transition-all active:scale-95"
+            >
+              Thêm Phòng Ban Vào Tổ Chức
+            </button>
+          </div>
+        </form>
+      </AnimatedSpringDialog>
+
+      {/* =====================================================================
+          MODAL: EDIT DEPARTMENT (AnimatedSpringDialog)
+         ===================================================================== */}
+      <AnimatedSpringDialog
+        open={Boolean(editingDept)}
+        onOpenChange={(open) => !open && setEditingDept(null)}
+        title="Chỉnh Sửa Thông Tin Phòng Ban"
+        subtitle={editingDept?.name}
+        maxWidthClass="max-w-lg"
+        icon={<Building2 className="h-5 w-5" />}
+        iconClassName="bg-amber-100 text-amber-600"
+      >
+        {editingDept && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const nextName = editDeptName.trim();
+              if (!nextName) return;
+              const oldName = editingDept.name;
+              setStore((prev) => ({
+                ...prev,
+                departments: prev.departments.map((item) =>
+                  item.id === editingDept.id
+                    ? { ...item, name: nextName, managerName: editDeptManager }
+                    : item,
+                ),
+                users: prev.users.map((u) =>
+                  u.department === oldName ? { ...u, department: nextName } : u,
+                ),
+                requisitions: prev.requisitions.map((r) =>
+                  r.department === oldName ? { ...r, department: nextName } : r,
+                ),
+                jobs: prev.jobs.map((j) =>
+                  j.department === oldName ? { ...j, department: nextName } : j,
+                ),
+              }));
+              appendAudit(
+                'UPDATE_DEPARTMENT',
+                `Cập nhật phòng ban "${oldName}" → "${nextName}" (Manager: ${editDeptManager})`,
+              );
+              notifyBanner(`Đã cập nhật phòng ban "${nextName}"!`);
+              setEditingDept(null);
+            }}
+            className="space-y-4 text-xs"
+          >
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700">
+                Đổi tên Phòng ban <span className="text-red-500">*</span>
+              </label>
+              <input
+                type="text"
+                required
+                value={editDeptName}
+                onChange={(e) => setEditDeptName(e.target.value)}
+                className="mt-1 w-full rounded-2xl border border-slate-200/90 bg-white px-3.5 py-2 text-xs shadow-2xs transition-all focus:border-amber-400 focus:outline-none focus:ring-2 focus:ring-amber-400/20"
+              />
             </div>
 
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                const cleanName = newDeptName.trim();
-                if (!cleanName) return;
-                if (
-                  store.departments.some(
-                    (d) => d.name.toLowerCase() === cleanName.toLowerCase(),
-                  )
-                ) {
-                  onTriggerViolation({
-                    code: 'DUPLICATE_DEPT_NAME',
-                    message: `Phòng ban "${cleanName}" đã tồn tại trong tổ chức.`,
-                    candidateName: cleanName,
-                    fromStageName: 'Create Department',
-                    toStageName: 'Department List',
-                  });
-                  return;
-                }
-                setStore((prev) => ({
-                  ...prev,
-                  departments: [
-                    ...prev.departments,
-                    {
-                      id: Date.now(),
-                      name: cleanName,
-                      managerName: newDeptManager,
-                      memberCount: 1,
-                      openRequisitions: 0,
-                    },
-                  ],
-                }));
-                appendAudit(
-                  'CREATE_DEPARTMENT',
-                  `Tạo phòng ban "${cleanName}" (Hiring Manager: ${newDeptManager})`,
-                );
-                notifyBanner(`Đã tạo phòng ban "${cleanName}" thành công!`);
-                setNewDeptName('');
-                setIsCreateDeptOpen(false);
-              }}
-              className="space-y-4 p-6 text-xs"
-            >
-              <div>
-                <label className="block text-[11px] font-bold text-slate-700">
-                  Tên Phòng ban mới <span className="text-red-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={newDeptName}
-                  onChange={(e) => setNewDeptName(e.target.value)}
-                  placeholder="Ví dụ: Cyber Security & Cloud"
-                  className="mt-1 w-full rounded-2xl border border-slate-200/90 bg-white px-3.5 py-2 text-xs shadow-2xs transition-all focus:border-amber-400 focus:outline-none focus:ring-2 focus:ring-amber-400/20"
-                />
-              </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                Đổi Trưởng bộ phận (Hiring Manager) <span className="text-red-500">*</span>
+              </label>
+              <ModernSelect<string>
+                value={editDeptManager}
+                onChange={(val) => setEditDeptManager(val)}
+                options={store.users
+                  .filter((u) => u.role !== 'CANDIDATE')
+                  .map((u) => ({
+                    value: u.fullName,
+                    label: `${u.fullName} (${u.role})`,
+                    badge: u.role,
+                    badgeColor:
+                      u.role === 'HIRING_MANAGER'
+                        ? 'bg-emerald-100 text-emerald-900'
+                        : u.role === 'ADMIN'
+                          ? 'bg-amber-100 text-amber-900'
+                          : 'bg-violet-100 text-violet-900',
+                  }))}
+                className="w-full"
+                triggerClassName="w-full rounded-2xl py-2"
+              />
+            </div>
 
-              <div>
-                <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                  Chỉ định Trưởng bộ phận (Hiring Manager) <span className="text-red-500">*</span>
-                </label>
-                <ModernSelect<string>
-                  value={newDeptManager}
-                  onChange={(val) => setNewDeptManager(val)}
-                  options={store.users
-                    .filter(
-                      (u) =>
-                        u.role === 'HIRING_MANAGER' ||
-                        u.role === 'ADMIN' ||
-                        u.role === 'INTERVIEWER',
-                    )
-                    .map((u) => ({
-                      value: u.fullName,
-                      label: `${u.fullName} (${u.role})`,
-                      badge: u.role,
-                      badgeColor:
-                        u.role === 'HIRING_MANAGER'
-                          ? 'bg-emerald-100 text-emerald-900'
-                          : u.role === 'ADMIN'
-                            ? 'bg-amber-100 text-amber-900'
-                            : 'bg-violet-100 text-violet-900',
-                    }))}
-                  className="w-full"
-                  triggerClassName="w-full rounded-2xl py-2"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-2.5 border-t border-slate-100 pt-4">
-                <button
-                  type="button"
-                  onClick={() => setIsCreateDeptOpen(false)}
-                  className="cursor-pointer rounded-2xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 transition-all active:scale-95"
-                >
-                  Hủy thao tác
-                </button>
-                <button
-                  type="submit"
-                  className="cursor-pointer rounded-2xl bg-amber-500 px-5 py-2 text-xs font-extrabold text-slate-950 shadow-md shadow-amber-500/20 hover:bg-amber-400 hover:shadow-lg transition-all active:scale-95"
-                >
-                  Thêm Phòng Ban Vào Tổ Chức
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* =====================================================================
-          MODAL: EDIT DEPARTMENT
-         ===================================================================== */}
-      {editingDept && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-          <div className="relative w-full max-w-lg overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl">
-            <div className="flex items-center justify-between border-b border-amber-100 bg-gradient-to-r from-amber-50/90 via-orange-50/50 to-white px-6 py-4">
-              <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-100 text-amber-600 shadow-2xs">
-                  <Building2 className="h-5 w-5" />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">
-                    Chỉnh Sửa Thông Tin Phòng Ban
-                  </h3>
-                  <p className="text-xs text-slate-500">{editingDept.name}</p>
-                </div>
-              </div>
+            <div className="flex items-center justify-end gap-2.5 border-t border-slate-100 pt-4">
               <button
                 type="button"
                 onClick={() => setEditingDept(null)}
-                className="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition-colors"
+                className="cursor-pointer rounded-2xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 transition-all active:scale-95"
               >
-                <X className="h-4 w-4" />
+                Hủy
+              </button>
+              <button
+                type="submit"
+                className="cursor-pointer rounded-2xl bg-amber-500 px-5 py-2 text-xs font-extrabold text-slate-950 shadow-md shadow-amber-500/20 hover:bg-amber-400 hover:shadow-lg transition-all active:scale-95"
+              >
+                Lưu Thay Đổi Phòng Ban
               </button>
             </div>
-
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                const nextName = editDeptName.trim();
-                if (!nextName) return;
-                const oldName = editingDept.name;
-                setStore((prev) => ({
-                  ...prev,
-                  departments: prev.departments.map((item) =>
-                    item.id === editingDept.id
-                      ? { ...item, name: nextName, managerName: editDeptManager }
-                      : item,
-                  ),
-                  users: prev.users.map((u) =>
-                    u.department === oldName ? { ...u, department: nextName } : u,
-                  ),
-                  requisitions: prev.requisitions.map((r) =>
-                    r.department === oldName ? { ...r, department: nextName } : r,
-                  ),
-                  jobs: prev.jobs.map((j) =>
-                    j.department === oldName ? { ...j, department: nextName } : j,
-                  ),
-                }));
-                appendAudit(
-                  'UPDATE_DEPARTMENT',
-                  `Cập nhật phòng ban "${oldName}" → "${nextName}" (Manager: ${editDeptManager})`,
-                );
-                notifyBanner(`Đã cập nhật phòng ban "${nextName}"!`);
-                setEditingDept(null);
-              }}
-              className="space-y-4 p-6 text-xs"
-            >
-              <div>
-                <label className="block text-[11px] font-bold text-slate-700">
-                  Đổi tên Phòng ban <span className="text-red-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={editDeptName}
-                  onChange={(e) => setEditDeptName(e.target.value)}
-                  className="mt-1 w-full rounded-2xl border border-slate-200/90 bg-white px-3.5 py-2 text-xs shadow-2xs transition-all focus:border-amber-400 focus:outline-none focus:ring-2 focus:ring-amber-400/20"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                  Đổi Trưởng bộ phận (Hiring Manager) <span className="text-red-500">*</span>
-                </label>
-                <ModernSelect<string>
-                  value={editDeptManager}
-                  onChange={(val) => setEditDeptManager(val)}
-                  options={store.users
-                    .filter((u) => u.role !== 'CANDIDATE')
-                    .map((u) => ({
-                      value: u.fullName,
-                      label: `${u.fullName} (${u.role})`,
-                      badge: u.role,
-                      badgeColor:
-                        u.role === 'HIRING_MANAGER'
-                          ? 'bg-emerald-100 text-emerald-900'
-                          : u.role === 'ADMIN'
-                            ? 'bg-amber-100 text-amber-900'
-                            : 'bg-violet-100 text-violet-900',
-                    }))}
-                  className="w-full"
-                  triggerClassName="w-full rounded-2xl py-2"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-2.5 border-t border-slate-100 pt-4">
-                <button
-                  type="button"
-                  onClick={() => setEditingDept(null)}
-                  className="cursor-pointer rounded-2xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 transition-all active:scale-95"
-                >
-                  Hủy
-                </button>
-                <button
-                  type="submit"
-                  className="cursor-pointer rounded-2xl bg-amber-500 px-5 py-2 text-xs font-extrabold text-slate-950 shadow-md shadow-amber-500/20 hover:bg-amber-400 hover:shadow-lg transition-all active:scale-95"
-                >
-                  Lưu Thay Đổi Phòng Ban
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+          </form>
+        )}
+      </AnimatedSpringDialog>
 
       {/* =====================================================================
-          MODAL: EXECUTIVE OFFER APPROVAL
+          MODAL: EXECUTIVE OFFER APPROVAL (AnimatedSpringDialog)
          ===================================================================== */}
-      {offerApprovalCand && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-          <div className="relative w-full max-w-md overflow-hidden rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl">
-            <div className="flex items-center gap-3 text-emerald-600">
-              <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-600">
-                <Sparkles className="h-6 w-6" />
-              </div>
-              <div>
-                <h3 className="text-base font-bold text-slate-900">Phê Duyệt Đề Nghị Tuyển Dụng Đặc Cách</h3>
-                <p className="text-xs text-slate-500">Admin Executive Override (S1.6)</p>
-              </div>
-            </div>
-
-            <div className="mt-4 space-y-2 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 text-xs">
+      <AnimatedSpringDialog
+        open={Boolean(offerApprovalCand)}
+        onOpenChange={(open) => !open && setOfferApprovalCand(null)}
+        title="Phê Duyệt Đề Nghị Tuyển Dụng Đặc Cách"
+        subtitle="Admin Executive Override (S1.6)"
+        maxWidthClass="max-w-md"
+        icon={<Sparkles className="h-5 w-5" />}
+        iconClassName="bg-emerald-100 text-emerald-600"
+      >
+        {offerApprovalCand && (
+          <div className="space-y-4">
+            <div className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 text-xs">
               <div className="flex justify-between">
                 <span className="text-slate-500">Ứng viên:</span>
                 <strong className="text-slate-900">{offerApprovalCand.fullName}</strong>
@@ -4978,11 +4842,11 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
               </div>
             </div>
 
-            <p className="mt-3 text-[11px] leading-relaxed text-slate-500">
+            <p className="text-[11px] leading-relaxed text-slate-500">
               Hành động này sẽ phê duyệt chính thức đề nghị Offer cho ứng viên dưới danh nghĩa Quản trị viên cấp cao (ADMIN EXECUTIVE), chuyển hồ sơ sang trạng thái sẵn sàng ký hợp đồng.
             </p>
 
-            <div className="mt-6 flex items-center justify-end gap-2 border-t border-slate-100 pt-4 text-xs">
+            <div className="flex items-center justify-end gap-2 border-t border-slate-100 pt-4 text-xs">
               <button
                 type="button"
                 onClick={() => setOfferApprovalCand(null)}
@@ -5019,8 +4883,8 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
               </button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </AnimatedSpringDialog>
     </div>
   );
 };
