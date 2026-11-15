@@ -40,7 +40,9 @@ import {
   computeCandidateMetrics,
   CriterionDef,
   downloadIcsFile,
+  evaluateCvProfile,
   InterviewEvalSheet,
+  JobItem,
   RecommendationType,
 } from '@/lib/store';
 import { cn } from '@/lib/utils';
@@ -48,6 +50,8 @@ import { cn } from '@/lib/utils';
 interface EvaluationStudioProps {
   currentUser: AccountUser;
   jobTitle: string;
+  jobDescription?: string;
+  job?: JobItem;
   passThreshold: number;
   criteria: CriterionDef[];
   candidates: CandidateCardData[];
@@ -123,13 +127,15 @@ const QUICK_COMMENT_SNIPPETS = [
   'Nắm vững kiến thức nền tảng & trả lời mạch lạc',
   'Kinh nghiệm thực chiến tốt, giải quyết tình huống nhanh',
   'Tư duy hệ thống rõ ràng, phù hợp văn hóa đội ngũ',
-  'Cần đào tạo thêm về độ sâu kiến trúc масштаб lớn',
+  'Cần đào tạo thêm về độ sâu kiến trúc quy mô lớn',
   'Chưa đáp ứng kỳ vọng cốt lõi của tiêu chí này',
 ];
 
 export const EvaluationStudioView: React.FC<EvaluationStudioProps> = ({
   currentUser,
   jobTitle,
+  jobDescription,
+  job,
   passThreshold,
   criteria,
   candidates,
@@ -145,6 +151,7 @@ export const EvaluationStudioView: React.FC<EvaluationStudioProps> = ({
   const [studioStatusFilter, setStudioStatusFilter] = useState<
     'ALL' | 'PENDING' | 'SUBMITTED' | 'UNLOCKED'
   >('ALL');
+  const [observerSheetId, setObserverSheetId] = useState<number | null>(null);
 
   // Isolated Modals State
   const [confirmSubmitOpen, setConfirmSubmitOpen] = useState<boolean>(false);
@@ -185,35 +192,59 @@ export const EvaluationStudioView: React.FC<EvaluationStudioProps> = ({
     filteredCandidates[0] ??
     candidates[0];
 
-  // Tìm đúng phiếu chấm của tài khoản đang đăng nhập (hoặc phiếu đầu tiên nếu HR đang xem)
-  const activeSheet: InterviewEvalSheet | undefined = useMemo(() => {
-    if (!evalCandidate) return undefined;
-    return (
-      evalCandidate.sheets.find(
-        (s) =>
-          s.interviewerId === currentUser.id ||
-          s.interviewerEmail.toLowerCase() === currentUser.email.toLowerCase(),
-      ) ?? evalCandidate.sheets[0]
-    );
-  }, [evalCandidate, currentUser]);
+  const evalMetrics = useMemo(() => {
+    if (!evalCandidate) {
+      return {
+        allSubmitted: false,
+        weightSumValid: true,
+        submittedCount: 0,
+        panelSize: 0,
+        overallScore: null,
+        hasVarianceAlert: false,
+        isDisqualified: false,
+        hasMissingScores: false,
+        perCriterion: [],
+      };
+    }
+    return computeCandidateMetrics(evalCandidate, criteria);
+  }, [evalCandidate, criteria]);
 
-  const isAssignedInterviewer = useMemo(() => {
-    if (!evalCandidate) return false;
-    return evalCandidate.sheets.some(
+  const mySheet: InterviewEvalSheet | undefined = useMemo(() => {
+    if (!evalCandidate) return undefined;
+    return evalCandidate.sheets.find(
       (s) =>
         s.interviewerId === currentUser.id ||
         s.interviewerEmail.toLowerCase() === currentUser.email.toLowerCase(),
     );
   }, [evalCandidate, currentUser]);
 
+  const isAssignedInterviewer = Boolean(mySheet);
+
+  // Blind Evaluation Guard (D10, S4.5–S4.7):
+  // - Người phỏng vấn chỉ thấy/chấm phiếu của chính mình trước khi đủ 100%.
+  // - HR/HM/Admin KHÔNG ĐƯỢC thấy bất kỳ điểm/nhận xét nào của giám khảo trước khi đủ 100%.
+  const activeSheet: InterviewEvalSheet | undefined = useMemo(() => {
+    if (!evalCandidate) return undefined;
+    if (mySheet) return mySheet;
+    if (evalMetrics.allSubmitted) {
+      return (
+        evalCandidate.sheets.find((s) => s.interviewerId === observerSheetId) ??
+        evalCandidate.sheets[0]
+      );
+    }
+    return undefined;
+  }, [evalCandidate, mySheet, evalMetrics.allSubmitted, observerSheetId]);
+
   const livePreviewScore = useMemo(() => {
     if (!activeSheet || criteria.length === 0) return 3.0;
-    let sum = 0;
+    const weightSum = criteria.reduce((acc, c) => acc + c.weightPercent, 0);
+    if (weightSum !== 100) return 0;
+    let weightedHalfSum = 0;
     for (const c of criteria) {
       const val = activeSheet.scores[c.id] ?? 3.0;
-      sum += (c.weightPercent / 100) * val;
+      weightedHalfSum += c.weightPercent * Math.round(val * 2);
     }
-    return Math.round(sum * 100) / 100;
+    return Math.round(weightedHalfSum / 2) / 100;
   }, [activeSheet, criteria]);
 
   const liveKnockoutTriggered = useMemo(() => {
@@ -221,22 +252,21 @@ export const EvaluationStudioView: React.FC<EvaluationStudioProps> = ({
     return criteria.some((c) => c.isKnockout && (activeSheet.scores[c.id] ?? 3.0) <= 1.5);
   }, [activeSheet, criteria]);
 
-  const evalMetrics = useMemo(() => {
-    if (!evalCandidate) {
-      return {
-        allSubmitted: false,
-        submittedCount: 0,
-        panelSize: 0,
-        overallScore: null,
-        hasVarianceAlert: false,
-        isDisqualified: false,
-        perCriterion: [],
-      };
-    }
-    return computeCandidateMetrics(evalCandidate, criteria);
-  }, [evalCandidate, criteria]);
+  const cvAnalysis = useMemo(() => {
+    if (!evalCandidate) return null;
+    const syntheticJob =
+      job ??
+      (criteria.length > 0
+        ? {
+            title: jobTitle,
+            description: jobDescription ?? '',
+            criteria,
+          }
+        : undefined);
+    return evaluateCvProfile(evalCandidate, syntheticJob);
+  }, [evalCandidate, job, jobTitle, jobDescription, criteria]);
 
-  if (!evalCandidate || !activeSheet) {
+  if (!evalCandidate) {
     return (
       <div className="rounded-3xl border border-dashed border-slate-300 bg-white p-10 text-center text-xs text-slate-500 shadow-xs">
         <ClipboardCheck className="mx-auto mb-2 h-8 w-8 text-slate-400" />
@@ -251,7 +281,7 @@ export const EvaluationStudioView: React.FC<EvaluationStudioProps> = ({
   }
 
   // HR chỉ được xem theo Blind Policy (S4.7), không được chấm thay hội đồng (S4.2)
-  const isReadOnly = !isAssignedInterviewer || activeSheet.submitted;
+  const isReadOnly = !isAssignedInterviewer || Boolean(activeSheet?.submitted);
 
   return (
     <div className="space-y-5">
@@ -523,11 +553,50 @@ export const EvaluationStudioView: React.FC<EvaluationStudioProps> = ({
                     <div className="rounded-xl bg-slate-50/80 p-3.5 border border-slate-200/60">
                       <h4 className="font-bold text-slate-900 uppercase text-[11px] tracking-wider flex items-center gap-1.5">
                         <Sparkles className="h-3.5 w-3.5 text-amber-500" />
-                        1. Tóm tắt Kinh nghiệm & Năng lực Chuyên môn
+                        1. Tóm tắt Kinh nghiệm & Đánh giá Sàng lọc CV
                       </h4>
                       <p className="mt-1.5 text-slate-700 leading-relaxed">
                         {evalCandidate.experience}
                       </p>
+
+                      {cvAnalysis && (
+                        <div className="mt-3 grid grid-cols-1 gap-2 rounded-xl border border-indigo-200/80 bg-indigo-50/50 p-3 sm:grid-cols-3">
+                          <div>
+                            <p className="text-[10px] font-bold text-indigo-700 uppercase">
+                              Độ khớp hồ sơ CV
+                            </p>
+                            <p className="font-mono text-sm font-black text-indigo-900">
+                              {cvAnalysis.autoFitPercent}% · {cvAnalysis.screeningLabel}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-[10px] font-bold text-indigo-700 uppercase">
+                              Từ khóa khớp JD
+                            </p>
+                            <p className="text-[11px] font-semibold text-slate-700">
+                              {cvAnalysis.matchedKeywords.length > 0
+                                ? cvAnalysis.matchedKeywords.join(', ')
+                                : 'Chưa phát hiện từ khóa trực tiếp'}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-[10px] font-bold text-indigo-700 uppercase">
+                              Điểm cần đào sâu
+                            </p>
+                            <p className="text-[11px] text-slate-600">
+                              {cvAnalysis.unmatchedFocus.length > 0
+                                ? cvAnalysis.unmatchedFocus.slice(0, 3).join(', ')
+                                : 'Phù hợp yêu cầu cơ bản'}
+                            </p>
+                          </div>
+                          {evalCandidate.cvReview && (
+                            <div className="sm:col-span-3 border-t border-indigo-200/70 pt-2 text-[11px] text-indigo-950">
+                              <strong>Ghi chú Sàng lọc CV ({evalCandidate.cvReview.reviewedByName}):</strong>{' '}
+                              "{evalCandidate.cvReview.note}"
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     <div className="rounded-xl bg-violet-50/50 p-3.5 border border-violet-200/60">
@@ -822,6 +891,77 @@ export const EvaluationStudioView: React.FC<EvaluationStudioProps> = ({
 
         {/* RIGHT PANE: WEIGHTED SCORECARD SLIDERS, PRESETS, COMMENTS & IMMUTABLE SUBMIT */}
         <div className="flex flex-col justify-between rounded-3xl border border-slate-200/90 bg-white p-5 shadow-xs lg:col-span-6">
+          {!activeSheet ? (
+            <div className="flex flex-1 flex-col justify-between space-y-5">
+              <div className="space-y-4">
+                <div className="rounded-2xl border border-violet-200 bg-gradient-to-br from-violet-50 via-indigo-50/60 to-white p-5">
+                  <div className="flex items-start gap-3">
+                    <div className="rounded-2xl bg-violet-100 p-2.5 text-violet-700">
+                      <Lock className="h-5 w-5" />
+                    </div>
+                    <div className="space-y-1">
+                      <h4 className="text-sm font-extrabold text-slate-900">
+                        {evalCandidate.sheets.length === 0
+                          ? 'Hồ sơ chưa xếp lịch & phân công Hội đồng Phỏng vấn'
+                          : 'Niêm phong Chấm điểm Mù (Blind Evaluation Lock — D10, S4.7)'}
+                      </h4>
+                      <p className="text-xs leading-relaxed text-slate-600">
+                        {evalCandidate.sheets.length === 0
+                          ? 'Ứng viên hiện đang ở giai đoạn sàng lọc hoặc chưa có hội đồng phỏng vấn. HR cần tạo lịch phỏng vấn và chọn 1–5 giám khảo (S3.13) trước khi mở phiếu chấm điểm.'
+                          : `Bạn đang đăng nhập với quyền quan sát (${currentUser.role}). Theo quy tắc D10 / S4.7, hệ thống niêm phong toàn bộ điểm chi tiết và nhận xét cho tới khi 100% thành viên hội đồng hoàn tất nộp phiếu.`}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                {evalCandidate.sheets.length > 0 && (
+                  <div className="rounded-2xl border border-slate-200/90 bg-slate-50/70 p-4 space-y-3">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-extrabold text-slate-800">
+                        Tiến độ nộp phiếu của Hội đồng (Blind Progress)
+                      </span>
+                      <span className="rounded-xl bg-white px-2.5 py-1 font-mono font-extrabold text-indigo-700 ring-1 ring-indigo-200">
+                        {evalMetrics.submittedCount} / {evalMetrics.panelSize} đã nộp
+                      </span>
+                    </div>
+
+                    <div className="space-y-2">
+                      {evalCandidate.sheets.map((sh) => (
+                        <div
+                          key={sh.interviewerId}
+                          className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs"
+                        >
+                          <div>
+                            <p className="font-bold text-slate-900">{sh.interviewerName}</p>
+                            <p className="font-mono text-[10px] text-slate-500">
+                              {sh.interviewerEmail}
+                            </p>
+                          </div>
+                          <span
+                            className={cn(
+                              'rounded-lg px-2.5 py-1 font-mono text-[10px] font-extrabold',
+                              sh.submitted
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-amber-100 text-amber-800',
+                            )}
+                          >
+                            {sh.submitted
+                              ? `✓ Đã nộp (${sh.submittedAt || 'Locked'})`
+                              : '⏳ Đang chấm độc lập'}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3.5 text-[11px] text-slate-500">
+                Mẹo kiểm tra: Sau khi tất cả giám khảo trong hội đồng nhấn <strong>Nộp phiếu độc lập</strong>, bảng điểm từng tiêu chí, độ lệch Δ_i và điểm tổng kết S sẽ tự động mở khóa tại đây.
+              </div>
+            </div>
+          ) : (
+          <>
           <div className="space-y-4">
             <AnimatedScoreTicker
               score={livePreviewScore}
@@ -830,13 +970,33 @@ export const EvaluationStudioView: React.FC<EvaluationStudioProps> = ({
               hasVarianceAlert={evalMetrics.hasVarianceAlert}
             />
 
-            {!isAssignedInterviewer && (
-              <div className="rounded-2xl border border-amber-200 bg-amber-50/90 p-3.5 text-xs text-amber-900">
-                Bạn đang đăng nhập với vai trò <strong>{currentUser.role}</strong> (không thuộc hội
-                đồng chấm trực tiếp của buổi phỏng vấn này — S4.2). Để trực tiếp chấm điểm, hãy Đăng xuất và
-                Đăng nhập bằng tài khoản giám khảo được phân công (ví dụ:{' '}
-                <code className="font-mono font-bold">int1@ats.local</code> hoặc{' '}
-                <code className="font-mono font-bold">int2@ats.local</code>).
+            {!isAssignedInterviewer && evalMetrics.allSubmitted && (
+              <div className="rounded-2xl border border-indigo-200 bg-indigo-50/70 p-3.5 text-xs text-indigo-950 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    Đã mở khóa Blind Lock ({currentUser.role} — chế độ xem tổng hợp). Chọn giám khảo để xem chi tiết phiếu đã nộp:
+                  </span>
+                  <span className="rounded-lg bg-emerald-100 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-800">
+                    S_tổng = {evalMetrics.overallScore?.toFixed(2) ?? '—'}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {evalCandidate.sheets.map((sh) => (
+                    <button
+                      key={sh.interviewerId}
+                      type="button"
+                      onClick={() => setObserverSheetId(sh.interviewerId)}
+                      className={cn(
+                        'cursor-pointer rounded-xl px-3 py-1 text-[11px] font-bold transition-all',
+                        activeSheet.interviewerId === sh.interviewerId
+                          ? 'bg-indigo-600 text-white shadow-xs'
+                          : 'border border-indigo-200 bg-white text-indigo-700 hover:bg-indigo-100',
+                      )}
+                    >
+                      {sh.interviewerName} ({sh.recommendation})
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
 
@@ -1113,18 +1273,19 @@ export const EvaluationStudioView: React.FC<EvaluationStudioProps> = ({
                     : 'border border-amber-300/80 bg-amber-500 hover:bg-amber-400 text-slate-950',
                 )}
               >
-                {activeSheet.submitted
-                  ? 'Thử Nộp Lại (Test Chặn Bất Biến S4.3)'
-                  : '✓ Xác Nhận & Nộp Phiếu Độc Lập (S4.1)'}
+              {activeSheet.submitted ? 'Thử Nộp Lại (Test Chặn Bất Biến S4.3)' : '✓ Xác Nhận & Nộp Phiếu Độc Lập (S4.1)'}
               </button>
             )}
           </div>
+          </>
+          )}
         </div>
       </div>
 
       {/* =====================================================================
           ISOLATED MODAL 1: XÁC NHẬN NỘP PHIẾU BẤT BIẾN (IMMUTABLE SUBMIT DIALOG)
          ===================================================================== */}
+      {activeSheet && (
       <AnimatedSpringDialog
         open={confirmSubmitOpen}
         onOpenChange={setConfirmSubmitOpen}
@@ -1218,6 +1379,7 @@ export const EvaluationStudioView: React.FC<EvaluationStudioProps> = ({
           </div>
         </div>
       </AnimatedSpringDialog>
+      )}
 
       {/* =====================================================================
           ISOLATED MODAL 2: BỘ CÂU HỎI GỢI Ý THEO BAREM (INTERVIEW QUESTION BANK)

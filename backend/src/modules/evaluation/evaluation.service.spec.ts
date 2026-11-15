@@ -56,7 +56,13 @@ describe('Spec 004 — Evaluation Service, Blind Lock, Variance & Calibration (S
             ...interview,
             application: {
               ...application,
-              job: { id: 1, title: 'Backend Engineer', passScoreThreshold: 3.5, criteria },
+              job: {
+                id: 1,
+                title: 'Backend Engineer',
+                passScoreThreshold: 3.5,
+                requisition: { departmentId: 1 },
+                criteria,
+              },
             },
             participants,
           };
@@ -96,7 +102,13 @@ describe('Spec 004 — Evaluation Service, Blind Lock, Variance & Calibration (S
         findUnique: jest.fn(async () => ({
           ...application,
           calibrator: application.calibratedBy ? { id: 3, fullName: 'HR Lead' } : null,
-          job: { id: 1, title: 'Backend Engineer', passScoreThreshold: 3.5, criteria },
+          job: {
+            id: 1,
+            title: 'Backend Engineer',
+            passScoreThreshold: 3.5,
+            requisition: { departmentId: 1 },
+            criteria,
+          },
           interviews: [{ ...interview, participants, evaluations }],
         })),
         update: jest.fn(async ({ data }: any) => {
@@ -112,6 +124,7 @@ describe('Spec 004 — Evaluation Service, Blind Lock, Variance & Calibration (S
           id: 1,
           title: 'Backend Engineer',
           passScoreThreshold: 3.5,
+          requisition: { departmentId: 1 },
           criteria,
           applications: [
             {
@@ -233,6 +246,75 @@ describe('Spec 004 — Evaluation Service, Blind Lock, Variance & Calibration (S
     expect(comparison.candidates).toHaveLength(1);
     expect(comparison.candidates[0].overallScore).toBe(4.05);
     expect(comparison.candidates[0].isCalibrated).toBe(true);
+  });
+
+  it('Bảo mật RBAC, Scope phòng ban, Trùng tiêu chí và Trạng thái kết thúc', async () => {
+    const { service, application } = createMockEvaluationEnv();
+
+    const outsiderInterviewer = {
+      id: 99,
+      email: 'outsider@ats.local',
+      fullName: 'Outside Interviewer',
+      role: Role.INTERVIEWER,
+      departmentId: 1,
+    };
+    const otherDeptHm = {
+      id: 88,
+      email: 'hm.other@ats.local',
+      fullName: 'Other HM',
+      role: Role.HIRING_MANAGER,
+      departmentId: 9,
+    };
+    const candidateViewer = {
+      id: 77,
+      email: 'cand@ats.local',
+      fullName: 'Candidate',
+      role: Role.CANDIDATE,
+      departmentId: null,
+    };
+
+    // Chặn Candidate & Interviewer ngoài hội đồng & HM khác phòng ban
+    await expect(service.getApplicationEvaluations(101, candidateViewer)).rejects.toMatchObject({
+      code: 'RBAC_FORBIDDEN',
+      status: 403,
+    });
+    await expect(service.getApplicationEvaluations(101, outsiderInterviewer)).rejects.toMatchObject({
+      code: 'EVAL_NOT_PARTICIPANT',
+      status: 403,
+    });
+    await expect(service.getApplicationEvaluations(101, otherDeptHm)).rejects.toMatchObject({
+      code: 'RBAC_SCOPE_DENIED',
+      status: 403,
+    });
+    await expect(service.getJobComparison(1, otherDeptHm)).rejects.toMatchObject({
+      code: 'RBAC_SCOPE_DENIED',
+      status: 403,
+    });
+
+    // Chặn gửi trùng criteriaId trong 1 phiếu
+    await expect(
+      service.submitScorecard(1, interviewerA, {
+        recommendation: Recommendation.HIRE,
+        scores: [
+          { criteriaId: 1, score: 4.0 },
+          { criteriaId: 1, score: 4.5 },
+          { criteriaId: 2, score: 4.0 },
+        ],
+      }),
+    ).rejects.toMatchObject({ code: 'EVAL_DUPLICATE_CRITERION' });
+
+    // Chặn nộp phiếu hoặc calibration nếu hồ sơ đã ở trạng thái kết thúc (REJECTED/HIRED)
+    application.status = 'REJECTED';
+    await expect(
+      service.submitScorecard(1, interviewerA, {
+        recommendation: Recommendation.HIRE,
+        scores: [
+          { criteriaId: 1, score: 4.0 },
+          { criteriaId: 2, score: 4.0 },
+          { criteriaId: 3, score: 4.0 },
+        ],
+      }),
+    ).rejects.toMatchObject({ code: 'GUARD_TERMINAL_STATE' });
   });
 });
 

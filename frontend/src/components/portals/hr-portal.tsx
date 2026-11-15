@@ -136,6 +136,21 @@ export const DraggableKanbanCard: React.FC<{
                 Ứng viên cũ
               </span>
             )}
+            {card.cvReview && (
+              <span
+                title={card.cvReview.note}
+                className={cn(
+                  'inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-bold',
+                  card.cvReview.decision === 'QUALIFIED'
+                    ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
+                    : card.cvReview.decision === 'HOLD'
+                      ? 'bg-amber-50 text-amber-800 ring-1 ring-amber-200'
+                      : 'bg-red-50 text-red-700 ring-1 ring-red-200',
+                )}
+              >
+                CV {card.cvReview.fitScore.toFixed(1)}
+              </span>
+            )}
             {m.isDisqualified && (
               <span className="inline-flex items-center gap-1 rounded-md bg-red-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
                 <ShieldAlert className="h-3 w-3" />
@@ -178,7 +193,9 @@ export const DraggableKanbanCard: React.FC<{
               {m.submittedCount}/{m.panelSize}
             </strong>
           </span>
-          {m.allSubmitted && m.overallScore !== null ? (
+          {m.panelSize === 0 ? (
+            <span className="font-semibold text-slate-500">Chưa xếp HĐ</span>
+          ) : m.allSubmitted && m.overallScore !== null ? (
             <span
               className={cn(
                 'font-mono font-bold tabular-nums',
@@ -219,7 +236,7 @@ export const DraggableKanbanCard: React.FC<{
           <button
             type="button"
             onClick={() => onAttemptMove(card.id, nextStageObj.code)}
-            className="flex-1 cursor-pointer rounded-lg bg-slate-900 px-2 py-1.5 text-[11px] font-semibold text-white transition-colors hover:bg-blue-600"
+            className="flex-1 cursor-pointer rounded-lg bg-indigo-600 px-2 py-1.5 text-[11px] font-semibold text-white transition-colors hover:bg-indigo-500"
           >
             → {nextStageObj.code}
           </button>
@@ -942,6 +959,8 @@ export const HrPortalView: React.FC<HrPortalViewProps> = ({
         <EvaluationStudioView
           currentUser={currentUser}
           jobTitle={selectedJob.title}
+          jobDescription={selectedJob.description}
+          job={selectedJob}
           passThreshold={selectedJob.passScoreThreshold}
           criteria={selectedJob.criteria}
           candidates={jobCandidates}

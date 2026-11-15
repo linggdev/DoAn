@@ -146,6 +146,43 @@ export const ERROR_CODE_MESSAGES: Record<string, { title: string; description: s
     description:
       'Hệ thống chỉ chấp nhận file hồ sơ định dạng .PDF với dung lượng tối đa không quá 5 MB (S3.2).',
   },
+
+  // S4.1 - S4.19: Evaluation, Scorecard Engine & Interview Guards
+  EVAL_NOT_PARTICIPANT: {
+    title: 'Không thuộc Hội đồng Phỏng vấn được phân công',
+    description:
+      'Chỉ giám khảo được HR phân công trong hội đồng phỏng vấn của ứng viên mới có quyền chấm điểm và nộp phiếu đánh giá độc lập (S4.2).',
+  },
+  EVAL_ALREADY_SUBMITTED: {
+    title: 'Phiếu đánh giá đã nộp — Khóa bất biến (Immutable Scorecard)',
+    description:
+      'Theo quy tắc D06 (S4.3), sau khi giám khảo xác nhận nộp phiếu chấm điểm, mọi điểm số và nhận xét được khóa bất biến và không thể chỉnh sửa lại.',
+  },
+  EVAL_INCOMPLETE_SCORES: {
+    title: 'Phiếu chấm thiếu điểm cho một số tiêu chí Barem',
+    description:
+      'Giám khảo bắt buộc phải chấm đầy đủ toàn bộ các tiêu chí trong bộ Barem của vị trí trước khi nộp phiếu (S4.1, S4.2).',
+  },
+  EVAL_INVALID_SCORE: {
+    title: 'Điểm đánh giá không đúng chuẩn thang điểm 1.0–5.0 (bước 0.5)',
+    description:
+      'Theo quy tắc D02 (S4.2), điểm mỗi tiêu chí bắt buộc nằm trong khoảng [1.0, 5.0] và chia hết cho 0.5 (ví dụ: 1.0, 1.5, 2.0, ..., 5.0).',
+  },
+  INTERVIEW_INVALID: {
+    title: 'Cấu hình Hội đồng hoặc Thời gian Phỏng vấn không hợp lệ',
+    description:
+      'Mỗi buổi phỏng vấn cần chọn từ 1 đến 5 giám khảo trong danh sách nhân sự chuyên môn và thiết lập lịch hợp lệ (S3.13).',
+  },
+  INTERVIEW_HAS_SCORECARDS: {
+    title: 'Không thể hủy hoặc thay đổi hội đồng khi đã có phiếu đã nộp',
+    description:
+      'Buổi phỏng vấn đã phát sinh phiếu đánh giá chính thức (Submitted Scorecard) nên hệ thống khóa thao tác hủy hoặc đổi hội đồng để bảo toàn dữ liệu (S3.14).',
+  },
+  CALIB_NOTE_TOO_SHORT: {
+    title: 'Biên bản họp Calibration quá ngắn',
+    description:
+      'Biên bản thống nhất giải quyết chênh lệch điểm hội đồng (Δ ≥ 2.0) bắt buộc phải có tối thiểu 10 ký tự mô tả rõ ràng (S4.16).',
+  },
 };
 
 export function resolveGuardMessage(code?: string, fallbackMessage?: string) {

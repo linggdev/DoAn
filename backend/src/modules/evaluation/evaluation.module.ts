@@ -8,7 +8,7 @@ import {
   ParseIntPipe,
   Post,
 } from '@nestjs/common';
-import { InterviewStatus, Recommendation, Role } from '@prisma/client';
+import { ApplicationStatus, InterviewStatus, Recommendation, Role } from '@prisma/client';
 import { AuthenticatedUser, CurrentUser, Roles } from '../../shared/auth/auth-guards';
 import { PrismaService } from '../../shared/database/prisma.service';
 import { DomainError } from '../../shared/domain/domain-error';
@@ -50,6 +50,12 @@ export class EvaluationService {
       if (interview.status === InterviewStatus.CANCELLED) {
         throw new DomainError('EVAL_INTERVIEW_CANCELLED', 'Buổi phỏng vấn này đã bị hủy');
       }
+      if (interview.application.status !== ApplicationStatus.ACTIVE) {
+        throw new DomainError(
+          'GUARD_TERMINAL_STATE',
+          'Đơn ứng tuyển đã ở trạng thái kết thúc, không thể nộp phiếu chấm điểm',
+        );
+      }
 
       const seat = interview.participants.find((p) => p.interviewerId === actor.id);
       if (!seat) {
@@ -59,14 +65,33 @@ export class EvaluationService {
         throw new DomainError('EVAL_ALREADY_SUBMITTED', 'Bạn đã nộp phiếu chấm điểm trước đó (Phiếu đã nộp là bất biến)');
       }
 
+      if (!Object.values(Recommendation).includes(dto.recommendation)) {
+        throw new DomainError('EVAL_INVALID_RECOMMENDATION', 'Khuyến nghị tuyển dụng không hợp lệ');
+      }
+
       const criteriaSpecs = interview.application.job.criteria.map((c) => ({
         id: c.id,
         weightPercent: c.weightPercent,
         isKnockout: c.isKnockout,
       }));
+      const weightSum = criteriaSpecs.reduce((a, c) => a + c.weightPercent, 0);
+      if (criteriaSpecs.length === 0 || weightSum !== 100) {
+        throw new DomainError(
+          'CRITERIA_WEIGHT_SUM',
+          'Bộ tiêu chí của Job chưa hợp lệ (tổng trọng số phải bằng 100%)',
+        );
+      }
 
+      const seenCriteriaIds = new Set<number>();
       const scoreMap: Record<number, number> = {};
       for (const item of dto.scores ?? []) {
+        if (seenCriteriaIds.has(item.criteriaId)) {
+          throw new DomainError(
+            'EVAL_DUPLICATE_CRITERION',
+            'Mỗi tiêu chí chỉ được chấm 1 lần trong cùng một phiếu đánh giá',
+          );
+        }
+        seenCriteriaIds.add(item.criteriaId);
         scoreMap[item.criteriaId] = Number(item.score);
       }
       validateSheet(criteriaSpecs, scoreMap);
@@ -145,10 +170,19 @@ export class EvaluationService {
    * Xem kết quả chấm điểm của 1 đơn ứng tuyển, tuân thủ Blind Evaluation Lock (D10).
    */
   async getApplicationEvaluations(applicationId: number, viewer: AuthenticatedUser) {
+    if (viewer.role === Role.CANDIDATE) {
+      throw new DomainError('RBAC_FORBIDDEN', 'Ứng viên không có quyền xem đánh giá nội bộ', 403);
+    }
+
     const app = await this.prisma.application.findUnique({
       where: { id: applicationId },
       include: {
-        job: { include: { criteria: { orderBy: { id: 'asc' } } } },
+        job: {
+          include: {
+            requisition: { select: { departmentId: true } },
+            criteria: { orderBy: { id: 'asc' } },
+          },
+        },
         calibrator: { select: { id: true, fullName: true } },
         interviews: {
           where: { status: { not: InterviewStatus.CANCELLED } },
@@ -171,7 +205,31 @@ export class EvaluationService {
     });
     if (!app) throw new DomainError('APP_NOT_FOUND', 'Không tìm thấy đơn ứng tuyển', 404);
 
+    if (
+      viewer.role === Role.HIRING_MANAGER &&
+      viewer.departmentId &&
+      app.job?.requisition?.departmentId &&
+      viewer.departmentId !== app.job.requisition.departmentId
+    ) {
+      throw new DomainError(
+        'RBAC_SCOPE_DENIED',
+        'Bạn chỉ được xem kết quả đánh giá ứng viên thuộc phòng ban của mình',
+        403,
+      );
+    }
+
     const activeInterview = app.interviews[0] ?? null;
+    if (viewer.role === Role.INTERVIEWER) {
+      const isParticipant = activeInterview?.participants.some((p) => p.interviewerId === viewer.id);
+      if (!isParticipant) {
+        throw new DomainError(
+          'EVAL_NOT_PARTICIPANT',
+          'Bạn không thuộc hội đồng phỏng vấn của ứng viên này',
+          403,
+        );
+      }
+    }
+
     if (!activeInterview) {
       return {
         hasInterview: false,
@@ -262,9 +320,30 @@ export class EvaluationService {
 
     const app = await this.prisma.application.findUnique({
       where: { id: applicationId },
-      include: { currentStage: true },
+      include: {
+        currentStage: true,
+        job: { include: { requisition: { select: { departmentId: true } } } },
+      },
     });
     if (!app) throw new DomainError('APP_NOT_FOUND', 'Không tìm thấy đơn ứng tuyển', 404);
+    if (
+      actor.role === Role.HIRING_MANAGER &&
+      actor.departmentId &&
+      app.job?.requisition?.departmentId &&
+      actor.departmentId !== app.job.requisition.departmentId
+    ) {
+      throw new DomainError(
+        'RBAC_SCOPE_DENIED',
+        'Bạn chỉ được ký biên bản Calibration cho ứng viên thuộc phòng ban của mình',
+        403,
+      );
+    }
+    if (app.status !== ApplicationStatus.ACTIVE) {
+      throw new DomainError(
+        'GUARD_TERMINAL_STATE',
+        'Không thể ghi biên bản Calibration cho đơn ứng tuyển đã kết thúc',
+      );
+    }
     if (!app.hasVarianceAlert) {
       throw new DomainError('CALIB_NOT_REQUIRED', 'Đơn ứng tuyển này không có cảnh báo lệch điểm');
     }
@@ -292,10 +371,11 @@ export class EvaluationService {
   }
 
   /** Bảng so sánh & xếp hạng ứng viên trong cùng 1 Job (S4.19). */
-  async getJobComparison(jobId: number) {
+  async getJobComparison(jobId: number, viewer?: AuthenticatedUser) {
     const job = await this.prisma.job.findUnique({
       where: { id: jobId },
       include: {
+        requisition: { select: { departmentId: true } },
         criteria: { orderBy: { id: 'asc' } },
         applications: {
           include: {
@@ -315,6 +395,18 @@ export class EvaluationService {
       },
     });
     if (!job) throw new DomainError('JOB_NOT_FOUND', 'Không tìm thấy vị trí tuyển dụng', 404);
+    if (
+      viewer?.role === Role.HIRING_MANAGER &&
+      viewer.departmentId &&
+      job.requisition?.departmentId &&
+      viewer.departmentId !== job.requisition.departmentId
+    ) {
+      throw new DomainError(
+        'RBAC_SCOPE_DENIED',
+        'Bạn chỉ được xem bảng xếp hạng ứng viên thuộc phòng ban của mình',
+        403,
+      );
+    }
 
     const criteriaSpecs = job.criteria.map((c) => ({
       id: c.id,
@@ -390,6 +482,7 @@ export class EvaluationController {
     return this.service.submitScorecard(interviewId, user, body);
   }
 
+  @Roles(Role.ADMIN, Role.HR, Role.HIRING_MANAGER, Role.INTERVIEWER)
   @Get('applications/:id/evaluations')
   getApplicationEvaluations(
     @Param('id', ParseIntPipe) applicationId: number,
@@ -410,8 +503,11 @@ export class EvaluationController {
 
   @Roles(Role.ADMIN, Role.HR, Role.HIRING_MANAGER)
   @Get('jobs/:jobId/comparison')
-  getJobComparison(@Param('jobId', ParseIntPipe) jobId: number) {
-    return this.service.getJobComparison(jobId);
+  getJobComparison(
+    @Param('jobId', ParseIntPipe) jobId: number,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.getJobComparison(jobId, user);
   }
 }
 

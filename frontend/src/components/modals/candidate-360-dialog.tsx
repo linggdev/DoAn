@@ -11,6 +11,7 @@ import {
   Mail,
   Phone,
   ShieldAlert,
+  Sparkles,
   Trash2,
   UserCheck,
   Video,
@@ -20,18 +21,25 @@ import { AnimatePresence, motion } from 'motion/react';
 import React, { useState } from 'react';
 import { UserRole } from '@/components/animate-ui/animated-sidebar';
 import { AnimatedTabsList } from '@/components/animate-ui/animated-tabs';
+import { AnimatedSpringDialog } from '@/components/animate-ui/guard-dialog';
+import { ModernSelect } from '@/components/animate-ui/modern-select';
 import {
   CandidateCardData,
   computeCandidateMetrics,
   CriterionDef,
+  CvReviewDecision,
+  CvReviewRecord,
   downloadIcsFile,
   EmailOutboxItem,
+  evaluateCvProfile,
+  JobItem,
 } from '@/lib/store';
 import { cn } from '@/lib/utils';
 
 interface Candidate360DialogProps {
   candidate: CandidateCardData | null;
   jobTitle: string;
+  job?: JobItem;
   criteria: CriterionDef[];
   passThreshold: number;
   viewerId: number;
@@ -40,11 +48,16 @@ interface Candidate360DialogProps {
   onCancelInterview: (candidateId: number) => void;
   onOpenScheduleModal: (candidateId: number) => void;
   onOpenCalibrationModal: (candidateId: number) => void;
+  onSaveCvReview?: (
+    candidateId: number,
+    review: Omit<CvReviewRecord, 'reviewedByName' | 'reviewedAt'>,
+  ) => void;
 }
 
 export const Candidate360Dialog: React.FC<Candidate360DialogProps> = ({
   candidate,
   jobTitle,
+  job,
   criteria,
   passThreshold,
   viewerId,
@@ -53,13 +66,44 @@ export const Candidate360Dialog: React.FC<Candidate360DialogProps> = ({
   onCancelInterview,
   onOpenScheduleModal,
   onOpenCalibrationModal,
+  onSaveCvReview,
 }) => {
   const [activeTab, setActiveTab] = useState<string>('overview');
+  const [cvModalOpen, setCvModalOpen] = useState<boolean>(false);
+  const [cvDecision, setCvDecision] = useState<CvReviewDecision>('QUALIFIED');
+  const [cvFitScore, setCvFitScore] = useState<number>(4.0);
+  const [cvMatchedInput, setCvMatchedInput] = useState<string>('');
+  const [cvMissingInput, setCvMissingInput] = useState<string>('');
+  const [cvNoteInput, setCvNoteInput] = useState<string>('');
 
   if (!candidate) return null;
 
   const metrics = computeCandidateMetrics(candidate, criteria);
   const canManageInterview = viewerRole === 'HR' || viewerRole === 'ADMIN';
+  const canReviewCv =
+    viewerRole === 'HR' || viewerRole === 'HIRING_MANAGER' || viewerRole === 'ADMIN';
+  const syntheticJob = job ?? {
+    title: jobTitle,
+    description: '',
+    criteria,
+  };
+  const cvAnalysis = evaluateCvProfile(candidate, syntheticJob);
+
+  const openCvReviewModal = () => {
+    setCvDecision(candidate.cvReview?.decision ?? 'QUALIFIED');
+    setCvFitScore(
+      candidate.cvReview?.fitScore ??
+        Math.max(1.0, Math.min(5.0, Math.round((cvAnalysis.autoFitPercent / 20) * 2) / 2)),
+    );
+    setCvMatchedInput(
+      candidate.cvReview?.matchedSkills.join(', ') ?? cvAnalysis.matchedKeywords.join(', '),
+    );
+    setCvMissingInput(
+      candidate.cvReview?.missingSkills.join(', ') ?? cvAnalysis.unmatchedFocus.join(', '),
+    );
+    setCvNoteInput(candidate.cvReview?.note ?? '');
+    setCvModalOpen(true);
+  };
 
   return (
     <Dialog.Root open={Boolean(candidate)} onOpenChange={(open) => !open && onClose()}>
@@ -71,7 +115,7 @@ export const Candidate360Dialog: React.FC<Candidate360DialogProps> = ({
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
-                className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs"
+                className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs"
               />
             </Dialog.Overlay>
             <Dialog.Content asChild>
@@ -195,6 +239,68 @@ export const Candidate360Dialog: React.FC<Candidate360DialogProps> = ({
                               </p>
                             </div>
                           )}
+
+                          <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/40 p-4 text-xs space-y-2.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <h4 className="font-bold text-indigo-950 uppercase flex items-center gap-1.5">
+                                <Sparkles className="h-3.5 w-3.5 text-indigo-600" />
+                                Đánh giá & Sàng lọc Hồ sơ CV
+                              </h4>
+                              <span
+                                className={cn(
+                                  'rounded-lg px-2 py-0.5 font-mono text-[10px] font-extrabold',
+                                  cvAnalysis.screeningStatus === 'APPROVED'
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : cvAnalysis.screeningStatus === 'REJECTED'
+                                      ? 'bg-red-100 text-red-700'
+                                      : 'bg-amber-100 text-amber-800',
+                                )}
+                              >
+                                {cvAnalysis.autoFitPercent}% Fit · {cvAnalysis.screeningLabel}
+                              </span>
+                            </div>
+
+                            <div className="space-y-1 text-[11px] text-slate-700">
+                              <p>
+                                • Tệp PDF CV:{' '}
+                                <strong className={cvAnalysis.hasPdfFile ? 'text-emerald-700' : 'text-red-600'}>
+                                  {cvAnalysis.hasPdfFile ? 'Hợp lệ (.pdf)' : 'Chưa hợp lệ / Thiếu file'}
+                                </strong>
+                              </p>
+                              <p>
+                                • Kỹ năng khớp JD:{' '}
+                                <strong className="text-slate-900">
+                                  {cvAnalysis.matchedKeywords.length > 0
+                                    ? cvAnalysis.matchedKeywords.join(', ')
+                                    : 'Cần đối chiếu thủ công'}
+                                </strong>
+                              </p>
+                              {candidate.cvReview ? (
+                                <p className="rounded-lg bg-white p-2 border border-indigo-100 text-indigo-950">
+                                  <strong>Kết luận ({candidate.cvReview.reviewedByName}):</strong>{' '}
+                                  "{candidate.cvReview.note}"
+                                </p>
+                              ) : (
+                                cvAnalysis.recommendations[0] && (
+                                  <p className="text-slate-500 italic">
+                                    Gợi ý hệ thống: {cvAnalysis.recommendations[0]}
+                                  </p>
+                                )
+                              )}
+                            </div>
+
+                            {canReviewCv && onSaveCvReview && (
+                              <button
+                                type="button"
+                                onClick={openCvReviewModal}
+                                className="w-full cursor-pointer rounded-xl border border-indigo-200 bg-white px-3 py-1.5 text-[11px] font-bold text-indigo-700 hover:bg-indigo-100 transition-colors"
+                              >
+                                {candidate.cvReview
+                                  ? 'Cập nhật Đánh giá Sàng lọc CV'
+                                  : '✍️ Chấm & Sàng lọc Hồ sơ CV'}
+                              </button>
+                            )}
+                          </div>
 
                           <div className="rounded-xl border border-slate-200 p-4 text-xs">
                             <h4 className="font-bold text-slate-900 uppercase">
@@ -438,6 +544,66 @@ export const Candidate360Dialog: React.FC<Candidate360DialogProps> = ({
                           </div>
                         )}
 
+                        {metrics.allSubmitted && metrics.perCriterion.length > 0 && (
+                          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+                            <table className="w-full text-left text-[11px]">
+                              <thead className="bg-slate-50 text-slate-600 uppercase font-bold">
+                                <tr>
+                                  <th className="px-3 py-2">Tiêu chí Barem</th>
+                                  <th className="px-3 py-2 text-center">Trọng số</th>
+                                  <th className="px-3 py-2 text-center">TB (Mean)</th>
+                                  <th className="px-3 py-2 text-center">Độ lệch Δ</th>
+                                  <th className="px-3 py-2 text-right">Cảnh báo</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-100">
+                                {criteria.map((c) => {
+                                  const pc = metrics.perCriterion.find(
+                                    (p) => p.criterionId === c.id,
+                                  );
+                                  if (!pc) return null;
+                                  return (
+                                    <tr key={c.id}>
+                                      <td className="px-3 py-2 font-semibold text-slate-800">
+                                        {c.name}
+                                        {c.isKnockout && (
+                                          <span className="ml-1.5 rounded bg-red-100 px-1.5 py-0.2 text-[9px] font-bold text-red-700">
+                                            Knock-out
+                                          </span>
+                                        )}
+                                      </td>
+                                      <td className="px-3 py-2 text-center font-mono text-slate-600">
+                                        {c.weightPercent}%
+                                      </td>
+                                      <td className="px-3 py-2 text-center font-mono font-bold text-slate-900">
+                                        {pc.mean.toFixed(2)}
+                                      </td>
+                                      <td className="px-3 py-2 text-center font-mono text-slate-700">
+                                        {pc.delta.toFixed(1)}
+                                      </td>
+                                      <td className="px-3 py-2 text-right">
+                                        {pc.knockoutFail ? (
+                                          <span className="rounded bg-red-100 px-1.5 py-0.5 font-bold text-red-700">
+                                            Điểm liệt (&lt;2.0)
+                                          </span>
+                                        ) : pc.varianceFlag || pc.knockoutWarn ? (
+                                          <span className="rounded bg-amber-100 px-1.5 py-0.5 font-bold text-amber-800">
+                                            Lệch Δ≥2.0 / Cá nhân ≤1.5
+                                          </span>
+                                        ) : (
+                                          <span className="text-emerald-700 font-semibold">
+                                            Đồng thuận
+                                          </span>
+                                        )}
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+
                         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                           {candidate.sheets.map((sh) => {
                             const canViewSheet =
@@ -533,6 +699,142 @@ export const Candidate360Dialog: React.FC<Candidate360DialogProps> = ({
           </Dialog.Portal>
         )}
       </AnimatePresence>
+
+      {/* Isolated Sub-Modal: Đánh giá Sàng lọc Hồ sơ CV (AnimatedSpringDialog) */}
+      <AnimatedSpringDialog
+        open={cvModalOpen}
+        onOpenChange={setCvModalOpen}
+        title={`Đánh giá & Sàng lọc Hồ sơ CV — ${candidate.fullName}`}
+        subtitle={`Vị trí: ${jobTitle} · Chuẩn hóa điểm CV (1.0–5.0 bước 0.5) trước vòng phỏng vấn`}
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!onSaveCvReview) return;
+            onSaveCvReview(candidate.id, {
+              decision: cvDecision,
+              fitScore: cvFitScore,
+              matchedSkills: cvMatchedInput
+                .split(',')
+                .map((s) => s.trim())
+                .filter(Boolean),
+              missingSkills: cvMissingInput
+                .split(',')
+                .map((s) => s.trim())
+                .filter(Boolean),
+              note: cvNoteInput.trim() || 'Đã rà soát hồ sơ CV theo JD.',
+            });
+            setCvModalOpen(false);
+          }}
+          className="space-y-3.5 text-xs"
+        >
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="block font-bold text-slate-700 mb-1">
+                Kết luận Sàng lọc CV
+              </label>
+              <ModernSelect<CvReviewDecision>
+                value={cvDecision}
+                onChange={setCvDecision}
+                options={[
+                  {
+                    value: 'QUALIFIED',
+                    label: 'QUALIFIED — Đạt chuẩn mời tiếp',
+                    badge: 'Đạt',
+                    badgeColor: 'bg-emerald-100 text-emerald-800',
+                  },
+                  {
+                    value: 'HOLD',
+                    label: 'HOLD — Lưu cân nhắc thêm',
+                    badge: 'Chờ',
+                    badgeColor: 'bg-amber-100 text-amber-800',
+                  },
+                  {
+                    value: 'REJECT',
+                    label: 'REJECT — Không phù hợp JD',
+                    badge: 'Loại',
+                    badgeColor: 'bg-red-100 text-red-700',
+                  },
+                ]}
+                triggerClassName="w-full rounded-xl py-2"
+              />
+            </div>
+
+            <div>
+              <label className="block font-bold text-slate-700 mb-1">
+                Điểm Phù hợp CV (1.0 – 5.0 bước 0.5)
+              </label>
+              <ModernSelect<string>
+                value={cvFitScore.toFixed(1)}
+                onChange={(v) => setCvFitScore(Number(v))}
+                options={['1.0', '1.5', '2.0', '2.5', '3.0', '3.5', '4.0', '4.5', '5.0'].map(
+                  (s) => ({
+                    value: s,
+                    label: `${s} / 5.0 điểm`,
+                  }),
+                )}
+                triggerClassName="w-full rounded-xl py-2 font-mono font-bold"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block font-bold text-slate-700 mb-1">
+              Kỹ năng khớp với Barem & JD (phân cách dấu phẩy)
+            </label>
+            <input
+              type="text"
+              value={cvMatchedInput}
+              onChange={(e) => setCvMatchedInput(e.target.value)}
+              placeholder="Ví dụ: TypeScript, NestJS, PostgreSQL, System Design..."
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs focus:border-indigo-500 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block font-bold text-slate-700 mb-1">
+              Điểm cần kiểm tra sâu ở vòng sau / Thiếu hụt trên CV
+            </label>
+            <input
+              type="text"
+              value={cvMissingInput}
+              onChange={(e) => setCvMissingInput(e.target.value)}
+              placeholder="Ví dụ: Kinh nghiệm High Concurrency, Kubernetes..."
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs focus:border-indigo-500 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block font-bold text-slate-700 mb-1">
+              Nhận xét Sàng lọc CV <span className="text-red-500">*</span>
+            </label>
+            <textarea
+              rows={3}
+              required
+              value={cvNoteInput}
+              onChange={(e) => setCvNoteInput(e.target.value)}
+              placeholder="Đánh giá tóm tắt chất lượng CV, độ phù hợp kinh nghiệm & đề xuất vòng tiếp theo..."
+              className="w-full rounded-xl border border-slate-200 p-3 text-xs focus:border-indigo-500 focus:outline-none"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
+            <button
+              type="button"
+              onClick={() => setCvModalOpen(false)}
+              className="cursor-pointer rounded-xl border border-slate-200 px-4 py-2 font-semibold text-slate-600 hover:bg-slate-50"
+            >
+              Hủy
+            </button>
+            <button
+              type="submit"
+              className="cursor-pointer rounded-xl bg-indigo-600 px-4 py-2 font-bold text-white shadow-xs hover:bg-indigo-500"
+            >
+              ✓ Lưu Đánh Giá CV
+            </button>
+          </div>
+        </form>
+      </AnimatedSpringDialog>
     </Dialog.Root>
   );
 };
@@ -562,7 +864,7 @@ export const EmailOutboxDialog: React.FC<EmailOutboxDialogProps> = ({
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
-                className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs"
+                className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs"
               />
             </Dialog.Overlay>
             <Dialog.Content asChild>

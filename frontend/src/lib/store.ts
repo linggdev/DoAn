@@ -103,6 +103,18 @@ export interface ApplicationLogItem {
   createdAt: string;
 }
 
+export type CvReviewDecision = 'QUALIFIED' | 'HOLD' | 'REJECT';
+
+export interface CvReviewRecord {
+  decision: CvReviewDecision;
+  fitScore: number; // 1.0 - 5.0 bước 0.5
+  matchedSkills: string[];
+  missingSkills: string[];
+  note: string;
+  reviewedByName: string;
+  reviewedAt: string;
+}
+
 export interface CandidateCardData {
   id: number;
   jobId: number;
@@ -112,6 +124,7 @@ export interface CandidateCardData {
   experience: string;
   resumeFileName: string;
   resumeDataUrl?: string;
+  cvReview?: CvReviewRecord;
   stageCode: StageCode;
   trackingToken: string;
   appliedAt: string;
@@ -1159,30 +1172,183 @@ export function normalizeEmailInput(email: string): string {
 }
 
 export function normalizePhoneInput(phone?: string): string {
-  const digits = (phone ?? '').replace(/\D/g, '');
+  let digits = (phone ?? '').replace(/\D/g, '');
   if (!digits) return '';
-  if (digits.startsWith('84') && digits.length >= 10) {
-    return `0${digits.slice(2)}`;
+  if (digits.startsWith('0084')) {
+    digits = `0${digits.slice(4)}`;
+  } else if (digits.startsWith('84') && digits.length === 11) {
+    digits = `0${digits.slice(2)}`;
   }
   return digits;
 }
 
+/** Chuẩn hóa giá trị điểm về [1.0, 5.0] theo bước 0.5 (D02) */
+export function snapScoreHalfStep(raw: number): number {
+  if (!Number.isFinite(raw)) return 3.0;
+  const clamped = Math.max(1.0, Math.min(5.0, raw));
+  return Math.round(clamped * 2) / 2;
+}
+
+export function isValidHalfStepScore(score: unknown): boolean {
+  if (typeof score !== 'number' || !Number.isFinite(score)) return false;
+  const h = score * 2;
+  return Number.isInteger(h) && h >= 2 && h <= 10;
+}
+
+export interface CvEvaluationAnalysis {
+  hasPdfFile: boolean;
+  isPdfExtensionValid: boolean;
+  detectedYears: number | null;
+  matchedKeywords: string[];
+  unmatchedFocus: string[];
+  autoFitPercent: number;
+  screeningStatus: 'APPROVED' | 'HOLD' | 'REJECTED' | 'PENDING';
+  screeningLabel: string;
+  recommendations: string[];
+}
+
 /**
- * Thuật toán tính điểm trọng số theo đơn vị nửa điểm (Spec 004)
+ * Phân tích & chuẩn hóa logic Đánh giá Hồ sơ CV (CV Screening Engine)
+ * Đối chiếu dữ liệu CV snapshot + kinh nghiệm với Job & bộ Barem tiêu chí.
+ */
+export function evaluateCvProfile(
+  candidate: CandidateCardData,
+  job?: Pick<JobItem, 'title' | 'description' | 'criteria'> & { requirements?: string },
+): CvEvaluationAnalysis {
+  const fileName = (candidate.resumeFileName ?? '').trim();
+  const isPdfExtensionValid = fileName.toLowerCase().endsWith('.pdf');
+  const hasPdfFile = Boolean(fileName) && isPdfExtensionValid;
+
+  const expText = `${candidate.experience ?? ''} ${fileName}`.toLowerCase();
+  const yearMatch = expText.match(/(\d+(?:[.,]\d+)?)\s*(?:năm|years?|yrs?)/i);
+  const detectedYears = yearMatch ? Number(yearMatch[1].replace(',', '.')) : null;
+
+  const stopWords = new Set([
+    'và',
+    'hoặc',
+    'với',
+    'cho',
+    'các',
+    'nhiều',
+    'trong',
+    'kinh',
+    'nghiệm',
+    'năm',
+    'engineer',
+    'senior',
+    'junior',
+    'staff',
+    'lead',
+    'chuyên',
+    'viên',
+    'trình',
+    'lập',
+  ]);
+
+  const targetTokens = new Set<string>();
+  if (job) {
+    const rawPool = [
+      job.title,
+      job.description,
+      ...job.criteria.map((c) => c.name),
+    ]
+      .join(' ')
+      .toLowerCase()
+      .split(/[^a-z0-9àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ+#.]+/i);
+
+    for (const token of rawPool) {
+      if (token.length >= 3 && !stopWords.has(token)) {
+        targetTokens.add(token);
+      }
+    }
+  }
+
+  const matchedKeywords: string[] = [];
+  const unmatchedFocus: string[] = [];
+  for (const kw of targetTokens) {
+    if (expText.includes(kw)) {
+      matchedKeywords.push(kw);
+    } else if (unmatchedFocus.length < 5) {
+      unmatchedFocus.push(kw);
+    }
+  }
+
+  const expScore = detectedYears === null ? 45 : Math.min(100, Math.round((detectedYears / 5) * 100));
+  const kwRatio =
+    targetTokens.size > 0 ? Math.min(100, Math.round((matchedKeywords.length / Math.min(targetTokens.size, 8)) * 100)) : 65;
+  const pdfBonus = hasPdfFile ? 15 : 0;
+  const autoFitPercent = candidate.cvReview
+    ? Math.round((candidate.cvReview.fitScore / 5) * 100)
+    : Math.min(100, Math.round(expScore * 0.45 + kwRatio * 0.4 + pdfBonus));
+
+  const recommendations: string[] = [];
+  if (!hasPdfFile) {
+    recommendations.push('Thiếu tệp CV định dạng .PDF hợp lệ (chặn sang vòng Screening/Interview).');
+  }
+  if (candidate.isReturningCandidate) {
+    recommendations.push('Ứng viên cũ (D09): Cần đối chiếu lịch sử phỏng vấn & lý do kết thúc lần trước.');
+  }
+  if (detectedYears !== null && detectedYears >= 3) {
+    recommendations.push(`Đạt thâm niên thực chiến (${detectedYears} năm) — phù hợp vòng đánh giá chuyên sâu.`);
+  } else if (detectedYears !== null) {
+    recommendations.push(`Thâm niên ${detectedYears} năm — cần kiểm tra kỹ nền tảng & tốc độ tiếp thu ở vòng Screen/Test.`);
+  }
+  if (unmatchedFocus.length > 0 && !candidate.cvReview) {
+    recommendations.push(`Cần hỏi xác minh thêm trên CV: ${unmatchedFocus.slice(0, 3).join(', ')}.`);
+  }
+
+  let screeningStatus: CvEvaluationAnalysis['screeningStatus'] = 'PENDING';
+  let screeningLabel = 'Chờ HR sàng lọc CV';
+  if (candidate.cvReview) {
+    if (candidate.cvReview.decision === 'QUALIFIED') {
+      screeningStatus = 'APPROVED';
+      screeningLabel = `Đạt sàng lọc CV (${candidate.cvReview.fitScore.toFixed(1)}/5.0)`;
+    } else if (candidate.cvReview.decision === 'HOLD') {
+      screeningStatus = 'HOLD';
+      screeningLabel = `Cân nhắc thêm (${candidate.cvReview.fitScore.toFixed(1)}/5.0)`;
+    } else {
+      screeningStatus = 'REJECTED';
+      screeningLabel = `Không đạt CV (${candidate.cvReview.fitScore.toFixed(1)}/5.0)`;
+    }
+  } else if (candidate.stageCode !== 'APPLIED' && candidate.stageCode !== 'REJECTED') {
+    screeningStatus = 'APPROVED';
+    screeningLabel = 'Đã qua vòng nhận CV';
+  }
+
+  return {
+    hasPdfFile,
+    isPdfExtensionValid,
+    detectedYears,
+    matchedKeywords: matchedKeywords.slice(0, 8),
+    unmatchedFocus,
+    autoFitPercent,
+    screeningStatus,
+    screeningLabel,
+    recommendations,
+  };
+}
+
+/**
+ * Thuật toán tính điểm trọng số theo đơn vị nửa điểm (Spec 004 — đồng bộ 100% Backend scoring.engine.ts)
  */
 export function computeCandidateMetrics(candidate: CandidateCardData, criteria: CriterionDef[]) {
   const submittedSheets = candidate.sheets.filter((s) => s.submitted);
   const allSubmitted =
     candidate.sheets.length > 0 && submittedSheets.length === candidate.sheets.length;
 
-  if (!allSubmitted || criteria.length === 0) {
+  const weightSum = criteria.reduce((acc, c) => acc + c.weightPercent, 0);
+  const weightSumValid = criteria.length > 0 && weightSum === 100;
+
+  if (!allSubmitted || !weightSumValid) {
     return {
       allSubmitted: false,
+      weightSumValid,
       submittedCount: submittedSheets.length,
       panelSize: candidate.sheets.length,
       overallScore: null as number | null,
       hasVarianceAlert: false,
       isDisqualified: false,
+      hasMissingScores: false,
       perCriterion: [] as {
         criterionId: number;
         mean: number;
@@ -1196,13 +1362,21 @@ export function computeCandidateMetrics(candidate: CandidateCardData, criteria: 
 
   const m = submittedSheets.length;
   let weightedHalfSum = 0;
+  let hasMissingScores = false;
 
   const perCriterion = criteria.map((c) => {
-    const hs = submittedSheets.map((s) => Math.round((s.scores[c.id] ?? 3.0) * 2));
+    const hs = submittedSheets.map((s) => {
+      const raw = s.scores[c.id];
+      if (!isValidHalfStepScore(raw)) {
+        hasMissingScores = true;
+      }
+      const snapped = snapScoreHalfStep(typeof raw === 'number' ? raw : 3.0);
+      return Math.round(snapped * 2);
+    });
     const sumH = hs.reduce((a, b) => a + b, 0);
     const mean = Math.round((sumH / (2 * m)) * 100) / 100;
     const deltaH = Math.max(...hs) - Math.min(...hs);
-    const delta = Math.round((deltaH / 2) * 100) / 100;
+    const delta = deltaH / 2;
     const varianceFlag = deltaH >= 4; // Δ >= 2.0
     const knockoutFail = c.isKnockout && sumH < 4 * m; // mean < 2.0
     const knockoutWarn = c.isKnockout && Math.min(...hs) <= 3; // min <= 1.5
@@ -1217,7 +1391,8 @@ export function computeCandidateMetrics(candidate: CandidateCardData, criteria: 
     };
   });
 
-  const overallScore = Math.round((weightedHalfSum / (200 * m)) * 100) / 100;
+  // Đồng bộ công thức nguyên nửa điểm với Backend: Math.round(weightedHalfSum / (2 * m)) / 100
+  const overallScore = Math.round(weightedHalfSum / (2 * m)) / 100;
   const isDisqualified = perCriterion.some((p) => p.knockoutFail);
   const hasVarianceAlert = perCriterion.some(
     (p) => p.varianceFlag || (p.knockoutWarn && !p.knockoutFail),
@@ -1225,11 +1400,13 @@ export function computeCandidateMetrics(candidate: CandidateCardData, criteria: 
 
   return {
     allSubmitted: true,
+    weightSumValid: true,
     submittedCount: m,
     panelSize: m,
     overallScore,
     hasVarianceAlert,
     isDisqualified,
+    hasMissingScores,
     perCriterion,
   };
 }

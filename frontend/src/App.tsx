@@ -58,9 +58,11 @@ import {
   CandidateCardData,
   computeCandidateMetrics,
   CriterionDef,
+  CvReviewRecord,
   DEFAULT_STAGES_TEMPLATE,
   downloadIcsFile,
   exportRankingToCsv,
+  isValidHalfStepScore,
   JobItem,
   loadPersistedState,
   loadSessionUserId,
@@ -274,6 +276,34 @@ export function App() {
     const cand = store.candidates.find((c) => c.id === candId);
     const sh = cand?.sheets.find((s) => s.interviewerId === intId);
     if (!cand || !sh) return;
+
+    const isOwner =
+      sh.interviewerId === currentUser.id ||
+      sh.interviewerEmail.toLowerCase() === currentUser.email.toLowerCase();
+    if (!isOwner) {
+      setViolation({
+        open: true,
+        code: 'EVAL_NOT_PARTICIPANT',
+        message: 'Chỉ giám khảo được phân công mới có quyền nộp phiếu chấm điểm độc lập này (S4.2).',
+        candidateName: cand.fullName,
+        fromStageName: currentUser.fullName,
+        toStageName: 'PANEL GUARD',
+      });
+      return;
+    }
+
+    if (cand.stageCode === 'HIRED' || cand.stageCode === 'REJECTED') {
+      setViolation({
+        open: true,
+        code: 'GUARD_TERMINAL_STATE',
+        message: `Hồ sơ "${cand.fullName}" đã ở trạng thái kết thúc (${cand.stageCode}), không thể nộp thêm phiếu chấm điểm.`,
+        candidateName: cand.fullName,
+        fromStageName: cand.stageCode,
+        toStageName: 'TERMINAL LOCK',
+      });
+      return;
+    }
+
     if (sh.submitted) {
       setViolation({
         open: true,
@@ -285,6 +315,47 @@ export function App() {
       });
       return;
     }
+
+    const job = store.jobs.find((j) => j.id === cand.jobId) ?? selectedJob;
+    const weightSum = job.criteria.reduce((a, c) => a + c.weightPercent, 0);
+    if (job.criteria.length === 0 || weightSum !== 100) {
+      setViolation({
+        open: true,
+        code: 'CRITERIA_WEIGHT_SUM',
+        message: `Bộ tiêu chí của Job "${job.title}" chưa đủ tổng trọng số 100% (hiện tại ${weightSum}%).`,
+        candidateName: cand.fullName,
+      });
+      return;
+    }
+
+    for (const crit of job.criteria) {
+      const scoreVal = sh.scores[crit.id];
+      if (scoreVal === undefined || scoreVal === null) {
+        setViolation({
+          open: true,
+          code: 'EVAL_INCOMPLETE_SCORES',
+          message: `Phiếu chấm thiếu điểm cho tiêu chí "${crit.name}" (S4.1, S4.2).`,
+          candidateName: cand.fullName,
+        });
+        return;
+      }
+      if (!isValidHalfStepScore(scoreVal)) {
+        setViolation({
+          open: true,
+          code: 'EVAL_INVALID_SCORE',
+          message: `Điểm của tiêu chí "${crit.name}" (${scoreVal}) phải nằm trong [1.0, 5.0] theo bước nhảy 0.5 (D02, S4.2).`,
+          candidateName: cand.fullName,
+        });
+        return;
+      }
+    }
+
+    const weightedHalfSum = job.criteria.reduce(
+      (sum, crit) => sum + crit.weightPercent * Math.round((sh.scores[crit.id] ?? 3.0) * 2),
+      0,
+    );
+    const individualScore = Math.round(weightedHalfSum / 2) / 100;
+
     const ts = nowFormatted();
     setStore((prev) => ({
       ...prev,
@@ -306,7 +377,7 @@ export function App() {
                   toStageCode: c.stageCode,
                   actorName: currentUser.fullName,
                   actorRole: currentUser.role,
-                  note: `Giám khảo ${currentUser.fullName} đã nộp phiếu chấm điểm độc lập (${sh.recommendation})`,
+                  note: `Giám khảo ${currentUser.fullName} đã nộp phiếu chấm điểm độc lập (${sh.recommendation}, S_cá_nhân=${individualScore.toFixed(2)})`,
                   createdAt: ts,
                 },
               ],
@@ -315,7 +386,49 @@ export function App() {
     }));
     appendAudit(
       'SUBMIT_SCORECARD',
-      `Giám khảo ${sh.interviewerName} nộp phiếu chấm cho ứng viên ${cand.fullName} (${sh.recommendation})`,
+      `Giám khảo ${sh.interviewerName} nộp phiếu chấm cho ứng viên ${cand.fullName} (${sh.recommendation}, S=${individualScore.toFixed(2)})`,
+    );
+  };
+
+  const handleSaveCvReview = (
+    candId: number,
+    review: Omit<CvReviewRecord, 'reviewedByName' | 'reviewedAt'>,
+  ) => {
+    if (!currentUser) return;
+    const cand = store.candidates.find((c) => c.id === candId);
+    if (!cand) return;
+    const ts = nowFormatted();
+    const fullReview: CvReviewRecord = {
+      ...review,
+      reviewedByName: currentUser.fullName,
+      reviewedAt: ts,
+    };
+    setStore((prev) => ({
+      ...prev,
+      candidates: prev.candidates.map((c) =>
+        c.id !== candId
+          ? c
+          : {
+              ...c,
+              cvReview: fullReview,
+              logs: [
+                ...c.logs,
+                {
+                  id: Date.now(),
+                  fromStageCode: c.stageCode,
+                  toStageCode: c.stageCode,
+                  actorName: currentUser.fullName,
+                  actorRole: currentUser.role,
+                  note: `[Sàng lọc CV] ${review.decision} (${review.fitScore.toFixed(1)}/5.0) — ${review.note}`,
+                  createdAt: ts,
+                },
+              ],
+            },
+      ),
+    }));
+    appendAudit(
+      'CV_SCREENING_REVIEW',
+      `Đánh giá hồ sơ CV của ${cand.fullName}: ${review.decision} (${review.fitScore.toFixed(1)}/5.0)`,
     );
   };
 
@@ -483,6 +596,22 @@ export function App() {
         open: true,
         code: 'GUARD_NOT_NEXT_STAGE',
         message: `Không được nhảy cóc hoặc kéo lùi từ "${currentStage.name}" sang "${targetStage.name}". Vòng kế tiếp hợp lệ là "${nextExpected?.name ?? '—'}" (S3.9, D08).`,
+        candidateName: cand.fullName,
+        fromStageName: currentStage.name,
+        toStageName: targetStage.name,
+      });
+      return;
+    }
+
+    // Chốt chặn hồ sơ CV: từ APPLIED đi tiếp bắt buộc có file CV hợp lệ (đồng bộ backend transition.rules.ts)
+    if (
+      cand.stageCode === 'APPLIED' &&
+      (!cand.resumeFileName || !cand.resumeFileName.toLowerCase().endsWith('.pdf'))
+    ) {
+      setViolation({
+        open: true,
+        code: 'APPLY_INVALID_FILE',
+        message: `Hồ sơ "${cand.fullName}" chưa đính kèm tệp CV định dạng .PDF hợp lệ nên không thể chuyển qua vòng "${targetStage.name}".`,
         candidateName: cand.fullName,
         fromStageName: currentStage.name,
         toStageName: targetStage.name,
@@ -2114,28 +2243,7 @@ export function App() {
                       offerApprovedByHm: false,
                       calibrated: false,
                       calibrationNote: null,
-                      sheets: [
-                        {
-                          interviewerId: 4,
-                          interviewerName: 'Phạm Hoàng Nam',
-                          interviewerEmail: 'int1@ats.local',
-                          submitted: false,
-                          recommendation: 'HIRE',
-                          comment: '',
-                          scores: { 1: 4.0, 2: 4.0, 3: 4.0 },
-                          criterionComments: {},
-                        },
-                        {
-                          interviewerId: 5,
-                          interviewerName: 'Vũ Hải Yến',
-                          interviewerEmail: 'int2@ats.local',
-                          submitted: false,
-                          recommendation: 'HIRE',
-                          comment: '',
-                          scores: { 1: 4.0, 2: 4.0, 3: 4.0 },
-                          criterionComments: {},
-                        },
-                      ],
+                      sheets: [],
                       logs: [
                         {
                           id: Date.now() + 1,
@@ -2197,6 +2305,7 @@ export function App() {
 
       <Candidate360Dialog
         candidate={candidate360}
+        job={store.jobs.find((j) => j.id === candidate360?.jobId) ?? selectedJob}
         jobTitle={
           store.jobs.find((j) => j.id === candidate360?.jobId)?.title ?? selectedJob.title
         }
@@ -2217,6 +2326,7 @@ export function App() {
           setCalibrationTargetId(id);
           setCalibrationInput('');
         }}
+        onSaveCvReview={handleSaveCvReview}
       />
 
       <EmailOutboxDialog
@@ -2249,6 +2359,20 @@ export function App() {
             }
             const targetCand = store.candidates.find((c) => c.id === scheduleTargetId);
             if (!targetCand) return;
+            if (targetCand.sheets.some((s) => s.submitted)) {
+              setScheduleTargetId(null);
+              setViolation({
+                open: true,
+                code: 'INTERVIEW_HAS_SCORECARDS',
+                message: `Không thể thay đổi lịch/hội đồng của "${targetCand.fullName}" vì đã có giám khảo nộp phiếu chấm điểm (S3.14).`,
+                candidateName: targetCand.fullName,
+              });
+              return;
+            }
+            const targetJob = store.jobs.find((j) => j.id === targetCand.jobId) ?? selectedJob;
+            const defaultScores = Object.fromEntries(
+              targetJob.criteria.map((c) => [c.id, 3.0]),
+            ) as Record<number, number>;
             const selectedPanel = availableInterviewers.filter((u) =>
               scheduleInterviewerIds.includes(u.id),
             );
@@ -2274,7 +2398,7 @@ export function App() {
                             submitted: false,
                             recommendation: 'HIRE',
                             comment: '',
-                            scores: { 1: 4.0, 2: 4.0, 3: 4.0 },
+                            scores: { ...defaultScores },
                             criterionComments: {},
                           }
                         );

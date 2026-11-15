@@ -171,42 +171,42 @@ export const InterviewerPortalView: React.FC<InterviewerPortalViewProps> = ({
   // ---------------------------------------------------------------------------
   const assignedItems = useMemo(() => {
     return store.candidates
-      .filter((c) =>
-        c.sheets.some(
+      .flatMap((cand) => {
+        const mySheet = cand.sheets.find(
           (s) =>
             s.interviewerId === currentUser.id ||
             s.interviewerEmail.toLowerCase() === currentUser.email.toLowerCase(),
-        ),
-      )
-      .map((cand) => {
+        );
+        if (!mySheet) return [];
         const job = store.jobs.find((j) => j.id === cand.jobId) ?? selectedJob;
-        const mySheet =
-          cand.sheets.find(
-            (s) =>
-              s.interviewerId === currentUser.id ||
-              s.interviewerEmail.toLowerCase() === currentUser.email.toLowerCase(),
-          ) ?? cand.sheets[0];
         const metrics = computeCandidateMetrics(cand, job.criteria);
 
-        // Compute my personal weighted score
+        // Compute personal weighted score using exact integer half-unit math matching Backend
+        const weightSum = job.criteria.reduce((a, c) => a + c.weightPercent, 0);
+        const weightedHalfSum = job.criteria.reduce(
+          (acc, crit) =>
+            acc + crit.weightPercent * Math.round((mySheet.scores[crit.id] ?? 3.0) * 2),
+          0,
+        );
         const myWeightedScore =
-          job.criteria.reduce(
-            (acc, crit) => acc + (crit.weightPercent / 100) * (mySheet.scores[crit.id] ?? 3.0),
-            0,
-          ) || 3.0;
+          job.criteria.length > 0 && weightSum === 100
+            ? Math.round(weightedHalfSum / 2) / 100
+            : 3.0;
 
         const myKnockoutTriggered = job.criteria.some(
           (crit) => crit.isKnockout && (mySheet.scores[crit.id] ?? 3.0) <= 1.5,
         );
 
-        return {
-          cand,
-          job,
-          mySheet,
-          metrics,
-          myWeightedScore: Math.round(myWeightedScore * 100) / 100,
-          myKnockoutTriggered,
-        };
+        return [
+          {
+            cand,
+            job,
+            mySheet,
+            metrics,
+            myWeightedScore,
+            myKnockoutTriggered,
+          },
+        ];
       });
   }, [store.candidates, store.jobs, currentUser, selectedJob]);
 
@@ -928,6 +928,8 @@ export const InterviewerPortalView: React.FC<InterviewerPortalViewProps> = ({
           <EvaluationStudioView
             currentUser={currentUser}
             jobTitle={selectedJob.title}
+            jobDescription={selectedJob.description}
+            job={selectedJob}
             passThreshold={selectedJob.passScoreThreshold}
             criteria={selectedJob.criteria}
             candidates={studioJobCandidates}
@@ -1445,3 +1447,4 @@ export const InterviewerPortalView: React.FC<InterviewerPortalViewProps> = ({
     </div>
   );
 };
+
