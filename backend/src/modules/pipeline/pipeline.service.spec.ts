@@ -309,6 +309,47 @@ describe('Spec 003 — Apply, Deduplication, State Machine Guards & Concurrency 
     expect(applications[1].status).toBe(ApplicationStatus.REJECTED);
   });
 
+  it('S3.23–S3.25: Lưu thẩm định CV có cấu trúc (bước 0.5), chặn điểm sai và yêu cầu lý do khi REJECT', async () => {
+    const { candidateService, pipelineService, applications, logs } = createMockPipelineEnv(2);
+
+    const app = await candidateService.applyToJob(1, {
+      fullName: 'Phạm Minh Khoa',
+      email: 'khoa.pham@mail.com',
+      phone: '0908887776',
+      resumeUrl: '/uploads/khoa-cv.pdf',
+    });
+
+    // S3.25a: Điểm không đúng bước 0.5 -> EVAL_INVALID_SCORE
+    await expect(
+      pipelineService.reviewCv(app.applicationId, hrActor, {
+        decision: 'QUALIFIED',
+        fitScore: 4.3,
+      }),
+    ).rejects.toMatchObject({ code: 'EVAL_INVALID_SCORE' });
+
+    // S3.25b: REJECT không có lý do đủ dài -> GUARD_REJECT_REASON_REQUIRED
+    await expect(
+      pipelineService.reviewCv(app.applicationId, hrActor, {
+        decision: 'REJECT',
+        fitScore: 1.5,
+        note: 'No',
+      }),
+    ).rejects.toMatchObject({ code: 'GUARD_REJECT_REASON_REQUIRED' });
+
+    // S3.23: Thẩm định CV hợp lệ -> lưu cvReviewJson & ghi application_logs
+    const res = await pipelineService.reviewCv(app.applicationId, hrActor, {
+      decision: 'QUALIFIED',
+      fitScore: 4.5,
+      matchedSkills: ['NestJS', 'PostgreSQL'],
+      missingSkills: ['Kubernetes'],
+      note: 'Nắm vững ACID & modular architecture',
+    });
+
+    expect(res.cvReview.fitScore).toBe(4.5);
+    expect(applications[0].cvReviewJson.decision).toBe('QUALIFIED');
+    expect(logs.some((l) => String(l.note).includes('Thẩm định CV'))).toBe(true);
+  });
+
   it('S3.22: Chạy 10 lần liên tiếp kiểm thử đồng thời 2 HR cùng chốt 2 ứng viên vào 1 chỗ trống cuối cùng — chỉ 1 thành công, không bao giờ tuyển lố', async () => {
     for (let run = 0; run < 10; run++) {
       const { candidateService, pipelineService, applications, requisition } =

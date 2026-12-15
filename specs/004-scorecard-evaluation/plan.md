@@ -26,9 +26,8 @@ isDisqualified   = any(knockoutFail)
 ## Cấu trúc
 ```text
 backend/src/modules/evaluation/
-  evaluation.module.ts  evaluations.controller.ts  evaluations.service.ts
-  scoring.engine.ts  blind.policy.ts   # hàm thuần: quyết định ai thấy gì
-  calibration.controller.ts  comparison.controller.ts  dto/*
+  evaluation.module.ts              # EvaluationsController/Service, CalibrationController, ComparisonController
+  scoring.engine.ts  blind.policy.ts   # hàm thuần: tính điểm & quyết định ai thấy gì
 ```
 
 ## Contracts
@@ -40,5 +39,5 @@ backend/src/modules/evaluation/
 | GET | `/api/jobs/:jobId/comparison` | ADMIN, HR, HM(phòng) | S4.19 |
 
 ## Mã lỗi
-`EVAL_NOT_PARTICIPANT` · `EVAL_ALREADY_SUBMITTED` · `EVAL_INTERVIEW_CANCELLED` · `EVAL_INCOMPLETE_SCORES` · `EVAL_INVALID_SCORE` · `CALIB_NOT_REQUIRED` · `CALIB_NOTE_TOO_SHORT`
+`EVAL_NOT_PARTICIPANT` · `EVAL_ALREADY_SUBMITTED` · `EVAL_INTERVIEW_CANCELLED` · `EVAL_INVALID_RECOMMENDATION` · `EVAL_INCOMPLETE_SCORES` · `EVAL_INVALID_SCORE` · `EVAL_DUPLICATE_CRITERION` · `CRITERIA_WEIGHT_SUM` · `CALIB_NOT_REQUIRED` · `CALIB_NOTE_TOO_SHORT` · `INTERVIEW_NOT_FOUND` · `APP_NOT_FOUND` · `JOB_NOT_FOUND` · `GUARD_TERMINAL_STATE` · `RBAC_FORBIDDEN` · `RBAC_SCOPE_DENIED`
 

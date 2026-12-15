@@ -14,3 +14,6 @@
 ## Phase 2 — US3 Phòng ban & Quản trị tài khoản (`ADMIN`)
 - [x] T008 [Test] `auth.service.spec.ts`: S1.5, S1.6 (Quản lý phòng ban, gán Trưởng phòng, tạo tài khoản không lộ `passwordHash`) — **PASS**
 - [x] T009 `AuthService/Controller` cho Departments & Users (không trả `passwordHash`, hỗ trợ gán Role & khóa tài khoản)
+
+## Phase 3 — Hoàn thiện Full-Stack IAM & Seed 5 Role
+- [x] T009b Bổ sung API `PATCH /api/users/:id/role`, `PATCH /api/departments/:id` trong `auth.module.ts` (kèm unit test S1.6 — **PASS**) và bổ sung tài khoản mẫu `CANDIDATE` (`tuan.nguyen@dev.vn` / mật khẩu `Password@123`) vào `backend/prisma/seed.ts` để khớp 100% với Frontend (`store.ts`).

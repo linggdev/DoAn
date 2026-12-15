@@ -8,13 +8,13 @@
 ## Cấu trúc
 ```text
 backend/src/modules/candidate/
-  candidate.module.ts  candidates.service.ts  apply.controller.ts  normalize.ts
+  candidate.module.ts      # CandidateService + ApplyController (multipart PDF <= 5MB)
+  normalize.ts             # normalizeEmail, normalizePhone
 backend/src/modules/pipeline/
-  pipeline.module.ts  pipeline.controller.ts  pipeline.service.ts
+  pipeline.module.ts       # PipelineService + PipelineController (Kanban, Transitions, Interviews, Tracking)
   transition.rules.ts      # evaluateTransition(ctx) → GuardViolation[] (hàm thuần)
-  interviews.controller.ts  interviews.service.ts  tracking.controller.ts
-backend/src/shared/storage/   # multer disk storage, chỉ PDF ≤ 5MB, tên file UUID
-backend/src/shared/mail/      # nodemailer → Mailpit, ics
+backend/src/shared/mail/   # nodemailer → Mailpit, .ics
+backend/src/main.ts        # static /uploads phục vụ file PDF snapshot
 ```
 
 ## Luồng `transition(applicationId, toStageId, actor, note?)`
@@ -31,7 +31,8 @@ backend/src/shared/mail/      # nodemailer → Mailpit, ics
 | GET | `/api/public/track/:token` | Public | DTO công khai (D15) |
 | GET | `/api/jobs/:jobId/kanban` | ADMIN, HR, HM(phòng) | `{job, columns:[{stage, cards:[…]}]}` |
 | GET | `/api/applications/:id` | ADMIN, HR, HM(phòng), hội đồng | chi tiết + lịch sử + đơn trước đó |
-| GET | `/api/applications/:id/resume` | như trên | stream PDF snapshot |
+| GET | `/api/applications/:id/resume` | như trên | trả `{ applicationId, candidateName, resumeUrl }` trỏ tới `/uploads/*.pdf` (hoặc stream PDF) |
+| PATCH | `/api/applications/:id/cv-review` | ADMIN, HR | *(Cần bổ sung Backend — D19)* `{decision, fitScore, matchedSkills[], missingSkills[], note}` |
 | PATCH | `/api/applications/:id/stage` | ADMIN, HR | `{toStageId, note?}` |
 | POST | `/api/applications/:id/interviews` | ADMIN, HR | `{scheduledAt,durationMinutes,meetingLink?,location?,interviewerIds[]}` |
 | PATCH | `/api/interviews/:id/cancel` | ADMIN, HR | chỉ khi chưa ai nộp phiếu |
@@ -39,5 +40,5 @@ backend/src/shared/mail/      # nodemailer → Mailpit, ics
 | PATCH | `/api/applications/:id/offer-approval` | ADMIN, HM(phòng) | chỉ khi ở OFFER |
 
 ## Mã lỗi
-`APPLY_JOB_NOT_OPEN` · `APPLY_INVALID_FILE` · `APPLY_DUPLICATE_JOB` · `GUARD_NOT_NEXT_STAGE` · `GUARD_TERMINAL_STATE` · `GUARD_REJECT_REASON_REQUIRED` · `GUARD_RESUME_MISSING` · `GUARD_INTERVIEW_REQUIRED` · `GUARD_SCORECARDS_INCOMPLETE` · `GUARD_DISQUALIFIED` · `GUARD_VARIANCE_UNRESOLVED` · `GUARD_SCORE_BELOW_THRESHOLD` · `GUARD_OFFER_NOT_APPROVED` · `GUARD_HEADCOUNT_FULL` · `INTERVIEW_ALREADY_ACTIVE` · `INTERVIEW_HAS_SCORECARDS` · `INTERVIEW_INVALID`
+`APPLY_INVALID_INPUT` · `APPLY_JOB_NOT_OPEN` · `APPLY_INVALID_FILE` · `APPLY_DUPLICATE_JOB` · `JOB_STAGE_ERROR` · `APP_NOT_FOUND` · `INTERVIEW_NOT_FOUND` · `GUARD_NOT_NEXT_STAGE` · `GUARD_TERMINAL_STATE` · `GUARD_REJECT_REASON_REQUIRED` · `GUARD_RESUME_MISSING` · `GUARD_INTERVIEW_REQUIRED` · `GUARD_SCORECARDS_INCOMPLETE` · `GUARD_DISQUALIFIED` · `GUARD_VARIANCE_UNRESOLVED` · `GUARD_SCORE_BELOW_THRESHOLD` · `GUARD_OFFER_NOT_APPROVED` · `GUARD_HEADCOUNT_FULL` · `INTERVIEW_ALREADY_ACTIVE` · `INTERVIEW_HAS_SCORECARDS` · `INTERVIEW_INVALID` · `EVAL_INVALID_SCORE` · `TRACKING_TOKEN_NOT_FOUND`
 

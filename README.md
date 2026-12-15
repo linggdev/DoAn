@@ -1,68 +1,108 @@
-# Enterprise ATS & Multi-Interviewer Candidate Evaluation Platform
+# Hệ Thống Hỗ Trợ Tuyển Dụng & Quản Lý Đánh Giá Ứng Viên
+> **Internal Enterprise ATS & Multi-Interviewer Weighted Scorecard Platform**
 
-Hệ thống Quản lý Tuyển dụng Nội bộ Doanh nghiệp (**Applicant Tracking System - ATS**) & Đánh giá Ứng viên Đa người chấm (**Multi-Interviewer Weighted Scorecard Platform**), được thiết kế theo phương pháp **Spec-Driven Development (GitHub Spec Kit)**.
-
----
-
-## Kiến trúc & Tính năng Cốt lõi
-
-1. **Xác thực JWT & Cô lập 5 Cổng Giao diện theo Vai trò (5 Role Portals RBAC)**
-   - Không cho phép chuyển đổi vai trò tự do trên thanh công cụ; tài khoản thuộc vai trò nào chỉ truy cập đúng không gian làm việc của vai trò đó:
-     - **ADMIN (`admin@ats.local` / `Admin@123`)**: Quản trị tài khoản nội bộ, khóa/mở khóa người dùng (`USER_INACTIVE`), nhật ký kiểm toán hệ thống (`AuditLog`), khôi phục dữ liệu mẫu.
-     - **HIRING MANAGER (`hm.eng@ats.local` / `Password@123`)**: Lập & phê duyệt Phiếu yêu cầu tuyển dụng (`JobRequisition`), duyệt trọng số chấm điểm, phê duyệt Offer (`OFFER` $\rightarrow$ `HIRED` guard), xem báo cáo Phễu & Xếp hạng.
-     - **HR RECRUITER (`hr@ats.local` / `Password@123`)**: Thiết lập tin tuyển dụng đa vị trí, kéo thả bảng Kanban Pipeline (tìm kiếm & lọc đa tiêu chí), đặt lịch phỏng vấn hội đồng ($1 \dots 5$ giám khảo) kèm xuất file `.ics`, quản lý Hồ sơ 360° và Hộp thư Email tự động (`EmailOutbox`).
-     - **INTERVIEWER (`int1@ats.local`, `int2@ats.local` / `Password@123`)**: Màn hình chấm điểm chia đôi (**Split-Screen Evaluation Studio**) xem CV PDF song song thanh trượt chấm điểm thang $1.0 \dots 10.0$ (bước $0.5$), nhận xét từng tiêu chí, tự động bắt Điểm liệt (**Knockout Rule** $s_{u,i} \le k_i$) và khóa điểm chéo (**Blind Evaluation Lock**) cho đến khi nộp phiếu chấm bất biến.
-     - **CANDIDATE (`tuan.nguyen@dev.vn` / `Candidate@123`)**: Cổng ứng viên 3 màn hình độc lập (Khám phá việc làm & nộp CV `.pdf` $\le 5\text{ MB}$, Theo dõi hồ sơ đã nộp, Tra cứu trạng thái qua **Magic Link Token**).
-
-2. **Động cơ Chấm điểm Trọng số & Điểm liệt (Weighted Scorecard & Knockout Engine)**
-   - Công thức tính điểm trung bình có trọng số cho mỗi người chấm $u$:
-     $$S_u = \text{round}\left(\frac{\sum_{i=1}^{n} (s_{u,i} \times w_i)}{100}, 2\right), \quad \sum_{i=1}^{n} w_i = 100\%$$
-   - Điểm tổng hợp hội đồng phỏng vấn ($m$ người chấm):
-     $$\bar{S} = \text{round}\left(\frac{1}{m}\sum_{u=1}^{m} S_u, 2\right)$$
-   - Cơ chế phát hiện độ lệch điểm cao ($\text{Spread} = \max_u(S_u) - \min_u(S_u) \ge 3.0 \implies \text{HIGH\_VARIANCE}$).
+Hệ thống quản lý quy trình tuyển dụng doanh nghiệp (**Applicant Tracking System — ATS**) kết hợp nền tảng đánh giá ứng viên đa hội đồng theo trọng số (**Weighted Scorecard & Calibration Engine**), xây dựng theo kiến trúc **NestJS 11 Modular Monolith + Prisma ORM + PostgreSQL 16** và **React 19 + TypeScript + Vite**.
 
 ---
 
-## Cấu trúc Thư mục
+## 1. Kiến Trúc & Tính Năng Cốt Lõi
+
+### 1.1. Phân Quyền & Cô Lập 5 Cổng Vai Trò (`RBAC`)
+Mỗi tài khoản khi đăng nhập qua JWT chỉ truy cập đúng cổng chức năng được cấp quyền:
+
+| Vai trò (`Role`) | Email kiểm thử | Mật khẩu | Không gian làm việc chính |
+| :--- | :--- | :--- | :--- |
+| **`ADMIN`** | `admin@ats.local` | `Password@123` | Quản trị tài khoản IAM, phân quyền RBAC, phòng ban, giám sát chiến dịch & kho nhật ký kiểm toán |
+| **`HIRING_MANAGER`** | `hm.eng@ats.local` | `Password@123` | Đề xuất định biên, duyệt Offer, chủ trì họp hiệu chuẩn điểm phòng ban ($\Delta_i \ge 2.0$), chấm điểm khi tham gia hội đồng |
+| **`HR`** | `hr@ats.local` | `Password@123` | Duyệt định biên, thiết lập vị trí & Barem ($\sum w_i = 100\%$), kéo thả Kanban 6 vòng, xếp lịch `.ics`, báo cáo phễu |
+| **`INTERVIEWER`** | `int1@ats.local`, `int2@ats.local` | `Password@123` | Xem lịch phỏng vấn, chấm điểm độc lập 2 màn hình (CV PDF song song phiếu chấm), bị khóa chéo đến khi đủ phiếu |
+| **`CANDIDATE`** | `tuan.nguyen@dev.vn` | `Password@123` | Khám phá tin tuyển dụng, nộp CV PDF ($\le 5\text{ MB}$) chống trùng lặp, tra cứu tiến độ qua mã `trackingToken` |
+
+### 1.2. Các Ràng Buộc Nghiệp Vụ & Động Cơ Đánh Giá
+1. **State Machine Chuyển Vòng Pipeline (`APPLIED → SCREENING → TEST → INTERVIEW → OFFER → HIRED`)**:
+   - Vòng `SCREENING` và `TEST` có thể bật/tắt khi vị trí chưa có ứng viên.
+   - Chỉ cho phép chuyển tiến tuần tự **đúng 1 bước** sang vòng kế tiếp đang kích hoạt (hoặc chuyển sang `REJECTED` kèm lý do bắt buộc). Cấm nhảy cóc hoặc kéo lùi vòng.
+   - Chốt tuyển `OFFER → HIRED` kiểm tra chữ ký duyệt Offer của Trưởng bộ phận và thực hiện tăng nguyên tử `filledCount < headcount`; khi tuyển đủ chỉ tiêu, hệ thống tự động đóng vị trí/định biên (`CLOSED`) và kết thúc các hồ sơ còn lại.
+2. **Động Cơ Chấm Điểm Trọng Số & Điểm Liệt (`1.0 – 5.0`, bước nhảy `0.5`)**:
+   - Tổng trọng số bộ tiêu chí bắt buộc bằng đúng **$100\%$**, khóa chỉnh sửa ngay khi vị trí đã có ứng viên nộp hồ sơ.
+   - Điểm tổng hợp hội đồng: $S = \text{round}\left(\sum \left(\bar{S}_i \times \frac{w_i}{100}\right), 2\right)$, chỉ tính khi **100% thành viên hội đồng** đã nộp phiếu bất biến.
+   - **Điểm liệt (`Knock-out`)**: Nếu trung bình 1 tiêu chí Điểm liệt $\bar{S}_i < 2.0$, hệ thống tự động gắn cờ loại (`isDisqualified = true`) và chặn chuyển sang vòng `OFFER`.
+3. **Blind Evaluation Lock & Hiệu Chuẩn Độ Lệch ($\Delta_i \ge 2.0$)**:
+   - Trước khi hội đồng nộp đủ 100% phiếu: giám khảo chỉ thấy phiếu của mình; HR/Hiring Manager/Admin chỉ thấy tiến độ đã nộp (`X/Y phiếu`), ẩn toàn bộ điểm chi tiết.
+   - Khi có tiêu chí chênh lệch $\Delta_i = \max(s_i) - \min(s_i) \ge 2.0$ (hoặc có điểm cá nhân $\le 1.5$ tại tiêu chí Điểm liệt), hệ thống bật cảnh báo lệch điểm và yêu cầu ký **Biên bản Hiệu chuẩn** ($\ge 10$ ký tự) trước khi mở khóa vòng `OFFER`.
+4. **Chống Trùng Hồ Sơ & Tra Cứu Bảo Mật**:
+   - Chuẩn hóa email (`trim + lowercase`) và số điện thoại (`+84`/`84` $\to$ `0`). Chặn nộp trùng cùng vị trí (`409 Conflict`), gắn cờ nhận diện nếu ứng viên từng nộp ở vị trí khác.
+   - Trang tra cứu công khai qua `trackingToken` chỉ trả về nhãn trạng thái thân thiện, không lộ điểm số, nhận xét hội đồng hay lý do từ chối nội bộ.
+
+---
+
+## 2. Cấu Trúc Thư Mục
 
 ```text
-├── .specify/                  # Constitution & quy chuẩn Spec-Driven Development
-├── specs/                     # 5 bộ đặc tả kỹ thuật (spec.md, plan.md, tasks.md)
-│   ├── 001-auth-rbac/
-│   ├── 002-requisition-job-setup/
-│   ├── 003-apply-and-pipeline/
-│   ├── 004-scorecard-evaluation/
-│   └── 005-ui-tracking-analytics/
-├── backend/                   # NestJS + TypeScript Modular Monolith & 11 Jest Test Suites
-├── frontend/                  # React 19 + TypeScript + Vite + Tailwind CSS + Framer Motion (Animate UI)
-├── design-system/             # Hệ thống Design Tokens (B2B SaaS Slate/Indigo)
-└── docker-compose.yml         # Cấu hình PostgreSQL 16 & môi trường chạy container
+├── backend/                   # NestJS 11 + TypeScript Modular Monolith + Prisma ORM + 11 Jest Suites
+│   ├── prisma/                # schema.prisma (13 bảng PostgreSQL) & seed.ts
+│   └── src/modules/           # auth, recruitment, candidate, pipeline, evaluation, analytics
+├── frontend/                  # React 19 + TypeScript + Vite + Tailwind CSS + Motion
+│   └── src/lib/               # api.ts (Axios Client), backend-sync.ts (PostgreSQL Hydration), store.ts
+├── docs/                      # DECISIONS.md, data-model.md, setup_database_ssms.sql (tham khảo T-SQL)
+├── specs/                     # 5 bộ đặc tả kỹ thuật (001–005)
+└── docker-compose.yml         # PostgreSQL 16 (port 5433) & Mailpit SMTP UI (port 1025 / 8025)
 ```
 
 ---
 
-## Hướng dẫn Cài đặt & Khởi chạy
+## 3. Hướng Dẫn Cài Đặt & Khởi Chạy Đầy Đủ (PostgreSQL + Backend + Frontend)
 
-### 1. Chạy Giao diện Frontend (React + Vite)
+### Bước 1: Khởi chạy Cơ sở dữ liệu PostgreSQL 16 & Mailpit (Docker)
+Tại thư mục gốc dự án:
+```bash
+docker compose up -d
+```
+- **PostgreSQL 16:** chạy tại `localhost:5433` (`user: ats`, `password: ats_password`, `db: ats`).
+- **Mailpit Web UI (xem email mời phỏng vấn `.ics`):** `http://localhost:8025`.
+
+### Bước 2: Khởi tạo Schema, Nạp dữ liệu mẫu & Chạy Backend (`http://localhost:3000`)
+Kiểm tra file `backend/.env` có cấu hình chuẩn:
+```env
+DATABASE_URL="postgresql://ats:ats_password@localhost:5433/ats?schema=public"
+JWT_SECRET="change-me-in-production"
+JWT_EXPIRES_IN="8h"
+PORT=3000
+UPLOAD_DIR="./uploads"
+SMTP_HOST="localhost"
+SMTP_PORT=1025
+```
+
+Cài đặt, migrate, seed và khởi chạy Backend:
+```bash
+cd backend
+npm install
+npm run prisma:generate
+npm run prisma:migrate
+npm run seed
+npm run start:dev
+```
+
+### Bước 3: Khởi chạy Giao diện Frontend (`http://localhost:5173`)
+Frontend đã cấu hình Vite Proxy (`/api` và `/uploads` $\to$ `http://localhost:3000`) và tự động đồng bộ dữ liệu thực từ PostgreSQL khi Backend trực tuyến (với fallback `localStorage` nếu chạy offline):
 ```bash
 cd frontend
 npm install
 npm run dev
 ```
-Truy cập ứng dụng tại: `http://localhost:5173`
+Truy cập ứng dụng tại **`http://localhost:5173`**.
 
-### 2. Chạy Kiểm thử & Backend (NestJS + Jest)
-```bash
-cd backend
-npm install
-npm test
-npm run typecheck
-```
+---
 
-### 3. Cấu hình CSDL SQL Server (SSMS)
-Hệ thống đi kèm toàn bộ kịch bản T-SQL 13 bảng và nạp dữ liệu mẫu chuẩn enterprise:
-1. Mở **SQL Server Management Studio (SSMS)** và kết nối tới `localhost:1433`.
-2. Mở file [docs/setup_database_ssms.sql](docs/setup_database_ssms.sql).
-3. Bấm **Execute** (`F5`) để tự động tạo cơ sở dữ liệu `ATS_Enterprise_DB` và 13 bảng liên kết khoá ngoại, trigger & dữ liệu mẫu.
-4. Quản trị viên có thể theo dõi trạng thái đồng bộ CSDL ngay trên thanh công cụ của Cổng Quản trị (**Admin Portal**).
+## 4. Kiểm Thử & Kiểm Tra Build
 
+- **Kiểm thử đơn vị Backend (Jest — 11 suites / 63 tests):**
+  ```bash
+  npm test --prefix backend
+  ```
+- **Kiểm tra biên dịch TypeScript & Build Production Frontend:**
+  ```bash
+  npm run build --prefix frontend
+  ```
+
+> **Ghi chú:** Thư mục `docs/setup_database_ssms.sql` là kịch bản SQL Server (T-SQL) lưu trữ phục vụ đối chiếu mô hình 13 bảng; môi trường thực thi chính của Backend Prisma sử dụng **PostgreSQL 16**.

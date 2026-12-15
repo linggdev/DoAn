@@ -93,6 +93,19 @@ async function main() {
     },
   });
 
+  // Tài khoản mẫu CANDIDATE (khớp 100% với Frontend store.ts & Spec 001/005)
+  await prisma.user.upsert({
+    where: { email: 'tuan.nguyen@dev.vn' },
+    update: {},
+    create: {
+      email: 'tuan.nguyen@dev.vn',
+      fullName: 'Nguyễn Quốc Tuấn',
+      passwordHash,
+      role: Role.CANDIDATE,
+      departmentId: null,
+    },
+  });
+
   // 3. Requisition & Job mẫu
   const existingReq = await prisma.jobRequisition.findFirst({
     where: { title: 'Senior Backend Engineer (Node.js / NestJS)' },

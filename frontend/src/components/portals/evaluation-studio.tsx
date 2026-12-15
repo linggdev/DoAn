@@ -1,6 +1,8 @@
 import * as Slider from '@radix-ui/react-slider';
 import {
   AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
   Award,
   BookOpen,
   Calendar,
@@ -16,7 +18,9 @@ import {
   HelpCircle,
   Info,
   Lock,
+  Mail,
   MessageSquare,
+  Phone,
   RotateCcw,
   Scale,
   Search,
@@ -29,11 +33,13 @@ import {
   Video,
   X,
 } from 'lucide-react';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatedAccordion, AnimatedTabsList } from '@/components/animate-ui/animated-tabs';
 import { AnimatedSpringDialog } from '@/components/animate-ui/guard-dialog';
 import { ModernSelect } from '@/components/animate-ui/modern-select';
+import { RowActionItem, RowSettingsMenu } from '@/components/animate-ui/row-settings-menu';
 import { AnimatedScoreTicker } from '@/components/animate-ui/score-ticker';
+import { TablePagination } from '@/components/animate-ui/table-pagination';
 import {
   AccountUser,
   CandidateCardData,
@@ -151,7 +157,16 @@ export const EvaluationStudioView: React.FC<EvaluationStudioProps> = ({
   const [studioStatusFilter, setStudioStatusFilter] = useState<
     'ALL' | 'PENDING' | 'SUBMITTED' | 'UNLOCKED'
   >('ALL');
+  const [queuePage, setQueuePage] = useState<number>(1);
+  const [queuePageSize, setQueuePageSize] = useState<number>(10);
+  const [workspaceOpen, setWorkspaceOpen] = useState<boolean>(false);
   const [observerSheetId, setObserverSheetId] = useState<number | null>(null);
+
+  useEffect(() => {
+    setWorkspaceOpen(false);
+    setQueuePage(1);
+    setObserverSheetId(null);
+  }, [jobTitle]);
 
   // Isolated Modals State
   const [confirmSubmitOpen, setConfirmSubmitOpen] = useState<boolean>(false);
@@ -169,22 +184,55 @@ export const EvaluationStudioView: React.FC<EvaluationStudioProps> = ({
       }
 
       if (studioStatusFilter !== 'ALL') {
-        const mySheet =
-          c.sheets.find(
-            (s) =>
-              s.interviewerId === currentUser.id ||
-              s.interviewerEmail.toLowerCase() === currentUser.email.toLowerCase(),
-          ) ?? c.sheets[0];
+        const ownSheet = c.sheets.find(
+          (s) =>
+            s.interviewerId === currentUser.id ||
+            s.interviewerEmail.toLowerCase() === currentUser.email.toLowerCase(),
+        );
         const m = computeCandidateMetrics(c, criteria);
 
-        if (studioStatusFilter === 'PENDING' && mySheet?.submitted) return false;
-        if (studioStatusFilter === 'SUBMITTED' && !mySheet?.submitted) return false;
+        if (studioStatusFilter === 'PENDING') {
+          if (ownSheet ? ownSheet.submitted : m.allSubmitted) return false;
+        }
+        if (studioStatusFilter === 'SUBMITTED') {
+          if (ownSheet ? !ownSheet.submitted : m.submittedCount === 0) return false;
+        }
         if (studioStatusFilter === 'UNLOCKED' && !m.allSubmitted) return false;
       }
 
       return true;
     });
   }, [candidates, studioSearch, studioStatusFilter, currentUser, criteria]);
+
+  const queueSummary = useMemo(() => {
+    let pending = 0;
+    let submitted = 0;
+    let unlocked = 0;
+    for (const c of candidates) {
+      const ownSheet = c.sheets.find(
+        (s) =>
+          s.interviewerId === currentUser.id ||
+          s.interviewerEmail.toLowerCase() === currentUser.email.toLowerCase(),
+      );
+      const m = computeCandidateMetrics(c, criteria);
+      if (ownSheet ? !ownSheet.submitted : !m.allSubmitted) pending += 1;
+      if (ownSheet ? ownSheet.submitted : m.submittedCount > 0) submitted += 1;
+      if (m.allSubmitted) unlocked += 1;
+    }
+    return { total: candidates.length, pending, submitted, unlocked };
+  }, [candidates, currentUser, criteria]);
+
+  const paginatedQueueCandidates = useMemo(() => {
+    const start = (queuePage - 1) * queuePageSize;
+    return filteredCandidates.slice(start, start + queuePageSize);
+  }, [filteredCandidates, queuePage, queuePageSize]);
+
+  const openWorkspaceForCandidate = (candidateId: number, tab: string = 'pdf') => {
+    onSelectCandidate(candidateId);
+    setLeftPaneTab(tab);
+    setObserverSheetId(null);
+    setWorkspaceOpen(true);
+  };
 
   const evalCandidate =
     filteredCandidates.find((c) => c.id === selectedCandidateId) ??
@@ -274,75 +322,157 @@ export const EvaluationStudioView: React.FC<EvaluationStudioProps> = ({
           Hiện chưa có ứng viên nào trong danh sách chấm điểm của vị trí này
         </p>
         <p className="mt-1 text-slate-500">
-          Khi HR xếp lịch phỏng vấn và phân công hội đồng (S3.13), hồ sơ ứng viên sẽ xuất hiện tại đây.
+          Khi bộ phận Nhân sự xếp lịch phỏng vấn và phân công hội đồng, hồ sơ ứng viên sẽ xuất hiện tại đây.
         </p>
       </div>
     );
   }
 
-  // HR chỉ được xem theo Blind Policy (S4.7), không được chấm thay hội đồng (S4.2)
+  // HR chỉ được xem theo Blind Policy, không được chấm thay hội đồng
   const isReadOnly = !isAssignedInterviewer || Boolean(activeSheet?.submitted);
+  const currentUserIsPanelist = candidates.some((c) =>
+    c.sheets.some(
+      (s) =>
+        s.interviewerId === currentUser.id ||
+        s.interviewerEmail.toLowerCase() === currentUser.email.toLowerCase(),
+    ),
+  );
+  const activeCandidateIdx = filteredCandidates.findIndex((c) => c.id === evalCandidate.id);
 
   return (
     <div className="space-y-5">
       {/* =====================================================================
-          TOP BAR: SEARCH, MODERN FILTER, CANDIDATE SELECTOR & BLIND LOCK IDENTITY
+          STEP 1: QUEUE TABLE VIEW (MẶC ĐỊNH) — CHỌN THAO TÁC ĐỂ MỞ STUDIO
          ===================================================================== */}
-      <div className="rounded-3xl border border-slate-200/90 bg-white p-5 shadow-xs space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3.5">
-          <div>
-            <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
-              <ClipboardCheck className="h-4 w-4 text-violet-600" />
-              Không Gian Chấm Điểm Độc Lập 2 Màn Hình (Split-Screen Scorecard Studio — D04, D05, D06)
-            </h3>
-            <p className="text-[11px] text-slate-500">
-              Vị trí đang chấm: <strong className="text-slate-800">{jobTitle}</strong> · Ngưỡng điểm qua vòng:{' '}
-              <strong className="font-mono text-emerald-700">{passThreshold.toFixed(1)} / 5.0</strong>
-            </p>
+      {!workspaceOpen ? (
+        <div className="rounded-3xl border border-slate-200/90 bg-white p-5 shadow-xs space-y-4">
+          {/* Row 1: Section Title (Left) & Actions + Mode Badge (Right) */}
+          <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 lg:flex-row lg:items-center lg:justify-between">
+            <div className="min-w-0">
+              <h3 className="flex items-center gap-2 text-base font-extrabold text-slate-900">
+                <ClipboardCheck className="h-5 w-5 shrink-0 text-violet-600" />
+                <span>Hàng Đợi Chấm Điểm &amp; Thẩm Định Hội Đồng</span>
+              </h3>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Vị trí đang theo dõi: <strong className="text-slate-800">{jobTitle}</strong> · Ngưỡng điểm qua vòng:{' '}
+                <strong className="font-mono text-emerald-700">{passThreshold.toFixed(1)} / 5.0</strong>. Bấm thao tác tương ứng trên từng ứng viên để mở không gian CV &amp; phiếu chấm 2 màn hình.
+              </p>
+            </div>
+
+            <div className="flex shrink-0 flex-wrap items-center gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => setQuestionGuideOpen(true)}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-2xl border border-violet-200 bg-violet-50/80 px-3.5 py-2 text-xs font-bold text-violet-800 shadow-2xs transition-all hover:bg-violet-100 active:scale-95"
+              >
+                <BookOpen className="h-3.5 w-3.5 text-violet-600" />
+                Bộ Câu Hỏi Gợi Ý Theo Barem
+              </button>
+
+              {currentUserIsPanelist ? (
+                <span className="inline-flex items-center gap-1.5 rounded-2xl bg-violet-100 px-3.5 py-2 font-bold text-violet-900 ring-1 ring-violet-300">
+                  <UserCheck className="h-3.5 w-3.5 text-violet-700" />
+                  Giám khảo: {currentUser.fullName}
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 rounded-2xl bg-amber-50 px-3.5 py-2 font-bold text-amber-900 ring-1 ring-amber-300">
+                  <Lock className="h-3.5 w-3.5 text-amber-600" />
+                  Chế độ Quan sát ({currentUser.role}) — Bảo mật hội đồng
+                </span>
+              )}
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 text-xs">
+          {/* Summary Quick-Filter Chips */}
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setQuestionGuideOpen(true)}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-2xl border border-violet-200 bg-violet-50/80 px-3.5 py-1.5 text-xs font-bold text-violet-800 shadow-2xs hover:bg-violet-100 transition-all active:scale-95"
+              onClick={() => {
+                setStudioStatusFilter('ALL');
+                setQueuePage(1);
+              }}
+              className={cn(
+                'inline-flex cursor-pointer items-center gap-1.5 rounded-2xl border px-3 py-1.5 text-xs font-bold transition-all',
+                studioStatusFilter === 'ALL'
+                  ? 'border-violet-300 bg-violet-50 text-violet-800 shadow-2xs'
+                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50',
+              )}
             >
-              <BookOpen className="h-3.5 w-3.5 text-violet-600" />
-              Bộ Câu Hỏi Gợi Ý Theo Barem
+              <span>Tất cả ứng viên</span>
+              <span className="rounded-lg bg-white/90 px-1.5 py-0.5 font-mono text-[11px] font-extrabold text-slate-700 ring-1 ring-slate-200/70">
+                {queueSummary.total}
+              </span>
             </button>
 
-            {isAssignedInterviewer ? (
-              <span className="inline-flex items-center gap-1.5 rounded-2xl bg-violet-100 px-3.5 py-1.5 font-bold text-violet-900 ring-1 ring-violet-300">
-                <UserCheck className="h-3.5 w-3.5 text-violet-700" />
-                Giám khảo: {currentUser.fullName}
+            <button
+              type="button"
+              onClick={() => {
+                setStudioStatusFilter('PENDING');
+                setQueuePage(1);
+              }}
+              className={cn(
+                'inline-flex cursor-pointer items-center gap-1.5 rounded-2xl border px-3 py-1.5 text-xs font-bold transition-all',
+                studioStatusFilter === 'PENDING'
+                  ? 'border-amber-300 bg-amber-100 text-amber-900 shadow-2xs'
+                  : 'border-amber-200/70 bg-amber-50/60 text-amber-800 hover:bg-amber-50',
+              )}
+            >
+              <Clock className="h-3.5 w-3.5 text-amber-600" />
+              <span>{currentUserIsPanelist ? 'Chờ tôi chấm' : 'Đang chấm hội đồng'}</span>
+              <span className="rounded-lg bg-white px-1.5 py-0.5 font-mono text-[11px] font-extrabold text-amber-800 ring-1 ring-amber-200/70">
+                {queueSummary.pending}
               </span>
-            ) : (
-              <span className="inline-flex items-center gap-1.5 rounded-2xl bg-amber-50 px-3.5 py-1.5 font-bold text-amber-900 ring-1 ring-amber-300">
-                <Lock className="h-3.5 w-3.5 text-amber-600" />
-                Chế độ Quan sát ({currentUser.role}) — Blind Policy S4.7
-              </span>
-            )}
-          </div>
-        </div>
+            </button>
 
-        {/* Search & Filter Controls Row */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2.5">
-            {/* Dedicated Search Input + Button */}
-            <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setStudioStatusFilter('UNLOCKED');
+                setQueuePage(1);
+              }}
+              className={cn(
+                'inline-flex cursor-pointer items-center gap-1.5 rounded-2xl border px-3 py-1.5 text-xs font-bold transition-all',
+                studioStatusFilter === 'UNLOCKED'
+                  ? 'border-emerald-300 bg-emerald-100 text-emerald-900 shadow-2xs'
+                  : 'border-emerald-200/70 bg-emerald-50/60 text-emerald-800 hover:bg-emerald-50',
+              )}
+            >
+              <Unlock className="h-3.5 w-3.5 text-emerald-600" />
+              <span>Đã mở khóa 100% Hội đồng</span>
+              <span className="rounded-lg bg-white px-1.5 py-0.5 font-mono text-[11px] font-extrabold text-emerald-800 ring-1 ring-emerald-200/70">
+                {queueSummary.unlocked}
+              </span>
+            </button>
+          </div>
+
+          {/* Row 2: Dedicated Search Bar (Left) & ModernSelect Filter (Right) */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
               <div className="relative">
                 <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                 <input
                   type="text"
                   value={studioSearch}
-                  onChange={(e) => setStudioSearch(e.target.value)}
+                  onChange={(e) => {
+                    setStudioSearch(e.target.value);
+                    setQueuePage(1);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      setQueuePage(1);
+                    }
+                  }}
                   placeholder="Tìm tên ứng viên, email, kỹ năng..."
-                  className="w-52 sm:w-64 rounded-2xl border border-slate-200/90 bg-white py-1.5 pr-8 pl-8 text-xs shadow-2xs transition-all focus:border-amber-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-400/20"
+                  className="w-60 sm:w-72 rounded-2xl border border-slate-200/90 bg-white py-2 pr-8 pl-9 text-xs shadow-2xs transition-all focus:border-amber-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-400/20"
                 />
                 {studioSearch && (
                   <button
                     type="button"
-                    onClick={() => setStudioSearch('')}
+                    onClick={() => {
+                      setStudioSearch('');
+                      setQueuePage(1);
+                    }}
                     className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer rounded-full p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
                     title="Xóa tìm kiếm"
                   >
@@ -352,115 +482,489 @@ export const EvaluationStudioView: React.FC<EvaluationStudioProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  if (filteredCandidates.length > 0) {
-                    onSelectCandidate(filteredCandidates[0].id);
-                  }
-                }}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-2xl border border-amber-300/80 bg-amber-500 hover:bg-amber-400 px-3.5 py-1.5 text-xs font-extrabold text-slate-950 shadow-xs transition-all active:scale-95"
+                onClick={() => setQueuePage(1)}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-2xl bg-amber-500 px-4 py-2 text-xs font-extrabold text-slate-950 shadow-sm shadow-amber-500/20 transition-all hover:bg-amber-400 active:scale-95"
               >
                 <Search className="h-3.5 w-3.5" />
                 <span>Tìm kiếm</span>
               </button>
             </div>
 
-            {/* Status Filter via ModernSelect */}
-            <ModernSelect<'ALL' | 'PENDING' | 'SUBMITTED' | 'UNLOCKED'>
-              value={studioStatusFilter}
-              onChange={(val) => setStudioStatusFilter(val)}
-              options={[
-                { value: 'ALL', label: 'Tất cả ứng viên trong Studio' },
-                {
-                  value: 'PENDING',
-                  label: 'Chờ nộp phiếu chấm',
-                  badge: 'Pending',
-                  badgeColor: 'bg-amber-50 text-amber-800',
-                },
-                {
-                  value: 'SUBMITTED',
-                  label: 'Đã nộp phiếu bất biến',
-                  badge: 'Submitted',
-                  badgeColor: 'bg-emerald-50 text-emerald-700',
-                },
-                {
-                  value: 'UNLOCKED',
-                  label: 'Đã mở khóa 100% Hội đồng',
-                  badge: 'Unlocked',
-                  badgeColor: 'bg-violet-50 text-violet-700',
-                },
-              ]}
-              placeholder="Trạng thái phiếu..."
-              icon={Filter}
-            />
-
-            {(studioSearch || studioStatusFilter !== 'ALL') && (
-              <button
-                type="button"
-                onClick={() => {
-                  setStudioSearch('');
-                  setStudioStatusFilter('ALL');
+            <div className="flex flex-wrap items-center gap-2">
+              <ModernSelect<'ALL' | 'PENDING' | 'SUBMITTED' | 'UNLOCKED'>
+                value={studioStatusFilter}
+                onChange={(val) => {
+                  setStudioStatusFilter(val);
+                  setQueuePage(1);
                 }}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-2xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
-              >
-                <RotateCcw className="h-3 w-3 text-slate-400" />
-                Đặt lại
-              </button>
-            )}
+                options={[
+                  { value: 'ALL', label: 'Tất cả ứng viên trong Studio' },
+                  {
+                    value: 'PENDING',
+                    label: currentUserIsPanelist ? 'Chờ tôi nộp phiếu' : 'Hội đồng đang chấm',
+                    badge: 'Chờ',
+                    badgeColor: 'bg-amber-50 text-amber-800 ring-1 ring-amber-200/60',
+                  },
+                  {
+                    value: 'SUBMITTED',
+                    label: 'Đã có phiếu nộp',
+                    badge: 'Đã nộp',
+                    badgeColor: 'bg-blue-50 text-blue-700 ring-1 ring-blue-200/60',
+                  },
+                  {
+                    value: 'UNLOCKED',
+                    label: 'Đã mở khóa 100% Hội đồng',
+                    badge: 'Mở khóa',
+                    badgeColor: 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/60',
+                  },
+                ]}
+                icon={Filter}
+                triggerClassName="rounded-2xl"
+              />
+
+              {(studioSearch || studioStatusFilter !== 'ALL') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStudioSearch('');
+                    setStudioStatusFilter('ALL');
+                    setQueuePage(1);
+                  }}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-2xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-50"
+                >
+                  <RotateCcw className="h-3.5 w-3.5 text-slate-400" />
+                  Đặt lại
+                </button>
+              )}
+            </div>
           </div>
 
-          <span className="text-[11px] font-semibold text-slate-500">
-            Hiển thị <strong>{filteredCandidates.length}</strong> / {candidates.length} ứng viên
-          </span>
-        </div>
+          {/* Candidate Queue Table */}
+          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50/90 text-[11px] font-bold text-slate-600 uppercase">
+                    <th className="min-w-[220px] px-4 py-3.5">Ứng viên &amp; Hồ sơ</th>
+                    <th className="min-w-[175px] px-3.5 py-3.5">Vòng &amp; Lịch phỏng vấn</th>
+                    <th className="min-w-[170px] px-3.5 py-3.5">Tiến độ Hội đồng</th>
+                    <th className="min-w-[140px] px-3.5 py-3.5 text-center">Kết quả / Bảo mật</th>
+                    <th className="min-w-[225px] px-4 py-3.5 text-right">Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {paginatedQueueCandidates.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="px-6 py-12 text-center">
+                        <div className="mx-auto max-w-sm space-y-2">
+                          <p className="text-sm font-bold text-slate-700">
+                            Không tìm thấy ứng viên nào trong hàng đợi
+                          </p>
+                          <p className="text-xs text-slate-500">
+                            Hãy thử thay đổi từ khóa tìm kiếm hoặc bộ lọc trạng thái phiếu chấm.
+                          </p>
+                          {(studioSearch || studioStatusFilter !== 'ALL') && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setStudioSearch('');
+                                setStudioStatusFilter('ALL');
+                                setQueuePage(1);
+                              }}
+                              className="mt-2 inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                            >
+                              <RotateCcw className="h-3.5 w-3.5 text-slate-400" />
+                              Đặt lại bộ lọc
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ) : (
+                    paginatedQueueCandidates.map((c) => {
+                      const m = computeCandidateMetrics(c, criteria);
+                      const ownSheet = c.sheets.find(
+                        (s) =>
+                          s.interviewerId === currentUser.id ||
+                          s.interviewerEmail.toLowerCase() === currentUser.email.toLowerCase(),
+                      );
+                      const isPanelMember = Boolean(ownSheet);
+                      const initials = c.fullName
+                        .trim()
+                        .split(/\s+/)
+                        .slice(-2)
+                        .map((part) => part[0]?.toUpperCase() ?? '')
+                        .join('');
+                      const pct =
+                        m.panelSize > 0
+                          ? Math.round((m.submittedCount / m.panelSize) * 100)
+                          : 0;
+                      const stageBadgeTone =
+                        c.stageCode === 'HIRED'
+                          ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/80'
+                          : c.stageCode === 'OFFER'
+                            ? 'bg-teal-50 text-teal-700 ring-1 ring-teal-200/80'
+                            : c.stageCode === 'INTERVIEW'
+                              ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200/80'
+                              : c.stageCode === 'REJECTED'
+                                ? 'bg-rose-50 text-rose-700 ring-1 ring-rose-200/80'
+                                : 'bg-slate-100 text-slate-600 ring-1 ring-slate-200/80';
 
-        {/* Candidate Selector Pills */}
-        <div className="flex flex-wrap items-center gap-2 pt-1">
-          <span className="text-xs font-bold text-slate-600">Hàng đợi ứng viên:</span>
-          {filteredCandidates.map((c) => {
-            const m = computeCandidateMetrics(c, criteria);
-            const mySh =
-              c.sheets.find(
-                (s) =>
-                  s.interviewerId === currentUser.id ||
-                  s.interviewerEmail.toLowerCase() === currentUser.email.toLowerCase(),
-              ) ?? c.sheets[0];
-            const isSelected = c.id === evalCandidate.id;
+                      return (
+                        <tr
+                          key={c.id}
+                          className="transition-colors hover:bg-violet-50/35"
+                        >
+                          {/* Col 1: Candidate & Contact */}
+                          <td className="px-4 py-3.5 min-w-[220px]">
+                            <div className="flex items-center gap-3">
+                              <div
+                                className={cn(
+                                  'flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl border text-xs font-extrabold',
+                                  m.allSubmitted
+                                    ? 'border-emerald-200 bg-emerald-100 text-emerald-800'
+                                    : 'border-violet-200 bg-violet-100 text-violet-800',
+                                )}
+                              >
+                                {initials}
+                              </div>
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => openWorkspaceForCandidate(c.id, 'pdf')}
+                                    className="cursor-pointer whitespace-nowrap text-left font-bold text-slate-900 transition-colors hover:text-violet-700 hover:underline"
+                                  >
+                                    {c.fullName}
+                                  </button>
+                                  {c.isReturningCandidate && (
+                                    <span className="shrink-0 rounded-md bg-amber-100 px-1.5 py-0.5 text-[9px] font-extrabold text-amber-800">
+                                      Ứng viên cũ
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="mt-0.5 truncate font-mono text-[11px] text-slate-500">
+                                  {c.email} · {c.phone}
+                                </p>
+                              </div>
+                            </div>
+                          </td>
 
-            return (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => onSelectCandidate(c.id)}
-                className={cn(
-                  'inline-flex cursor-pointer items-center gap-1.5 rounded-2xl px-3.5 py-1.5 text-xs font-bold transition-all',
-                  isSelected
-                    ? 'border border-amber-400 bg-amber-500 text-slate-950 font-extrabold shadow-xs'
-                    : 'border border-slate-200 bg-slate-50/70 text-slate-700 hover:bg-white hover:border-slate-300',
-                )}
-              >
-                <span>{c.fullName}</span>
-                <span
-                  className={cn(
-                    'rounded-md px-1.5 py-0.2 font-mono text-[10px] font-bold',
-                    isSelected
-                      ? 'bg-white/80 text-slate-900'
-                      : mySh?.submitted
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : 'bg-amber-100 text-amber-800',
+                          {/* Col 2: Stage & Schedule */}
+                          <td className="px-3.5 py-3.5 min-w-[175px]">
+                            <div className="space-y-1">
+                              <span
+                                className={cn(
+                                  'inline-flex items-center rounded-md px-2 py-0.5 font-mono text-[10px] font-bold',
+                                  stageBadgeTone,
+                                )}
+                              >
+                                {c.stageCode}
+                              </span>
+                              <p className="flex items-center gap-1 text-[11px] text-slate-500 whitespace-nowrap">
+                                <Calendar className="h-3 w-3 shrink-0 text-slate-400" />
+                                {c.interviewScheduledAt || 'Chưa chốt lịch'}
+                              </p>
+                            </div>
+                          </td>
+
+                          {/* Col 3: Panel Progress */}
+                          <td className="px-3.5 py-3.5 min-w-[170px]">
+                            <div className="space-y-1.5">
+                              <div className="flex items-center justify-between gap-2 text-[11px]">
+                                <span className="font-mono font-bold text-slate-700">
+                                  {m.submittedCount}/{m.panelSize} phiếu
+                                </span>
+                                {m.allSubmitted ? (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 ring-1 ring-emerald-200/70">
+                                    <Unlock className="h-2.5 w-2.5" />
+                                    Đã mở
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800 ring-1 ring-amber-200/70">
+                                    <Lock className="h-2.5 w-2.5" />
+                                    Đang khóa
+                                  </span>
+                                )}
+                              </div>
+                              <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                                <div
+                                  className={cn(
+                                    'h-full rounded-full transition-all',
+                                    m.allSubmitted ? 'bg-emerald-500' : 'bg-violet-500',
+                                  )}
+                                  style={{ width: `${pct}%` }}
+                                />
+                              </div>
+                            </div>
+                          </td>
+
+                          {/* Col 4: Blind Score / Status */}
+                          <td className="px-3.5 py-3.5 text-center whitespace-nowrap">
+                            {m.allSubmitted && m.overallScore !== null ? (
+                              <div className="inline-flex flex-col items-center gap-0.5">
+                                <span
+                                  className={cn(
+                                    'inline-flex items-center justify-center rounded-xl px-2.5 py-1 font-mono text-xs font-black tabular-nums',
+                                    m.isDisqualified
+                                      ? 'bg-rose-50 text-rose-700 ring-1 ring-rose-200'
+                                      : m.overallScore >= passThreshold
+                                        ? 'bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200'
+                                        : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200',
+                                  )}
+                                >
+                                  {m.overallScore.toFixed(2)} / 5.0
+                                </span>
+                                {m.isDisqualified ? (
+                                  <span className="text-[10px] font-bold text-rose-600">
+                                    Điểm liệt
+                                  </span>
+                                ) : m.hasVarianceAlert ? (
+                                  <span className="text-[10px] font-bold text-amber-700">
+                                    Lệch Δ ≥ 2.0
+                                  </span>
+                                ) : null}
+                              </div>
+                            ) : isPanelMember ? (
+                              <span
+                                className={cn(
+                                  'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold whitespace-nowrap',
+                                  ownSheet?.submitted
+                                    ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
+                                    : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200',
+                                )}
+                              >
+                                {ownSheet?.submitted ? (
+                                  <>
+                                    <Check className="h-3 w-3" />
+                                    Tôi đã nộp phiếu
+                                  </>
+                                ) : (
+                                  <>
+                                    <Clock className="h-3 w-3" />
+                                    Chờ tôi chấm
+                                  </>
+                                )}
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-500 ring-1 ring-slate-200/80 whitespace-nowrap">
+                                <EyeOff className="h-3 w-3 text-slate-400" />
+                                Ẩn theo Blind Lock
+                              </span>
+                            )}
+                          </td>
+
+                          {/* Col 5: Direct Action + Settings Menu */}
+                          <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center justify-end gap-2 whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => openWorkspaceForCandidate(c.id, 'pdf')}
+                                className={cn(
+                                  'inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3 py-1.5 text-[11px] font-bold shadow-2xs transition-all active:scale-95',
+                                  isPanelMember && !ownSheet?.submitted
+                                    ? 'bg-indigo-600 text-white hover:bg-indigo-500'
+                                    : isPanelMember && ownSheet?.submitted
+                                      ? 'border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                                      : 'bg-violet-600 text-white hover:bg-violet-500',
+                                )}
+                              >
+                                <ClipboardCheck className="h-3.5 w-3.5" />
+                                <span>
+                                  {isPanelMember
+                                    ? ownSheet?.submitted
+                                      ? 'Xem lại phiếu'
+                                      : 'Chấm điểm'
+                                    : 'Xem Phiếu & CV'}
+                                </span>
+                              </button>
+
+                              <RowSettingsMenu
+                                compact
+                                accent="violet"
+                                label="Tùy chọn"
+                                ariaLabel={`Thao tác chấm điểm ${c.fullName}`}
+                                items={[
+                                  {
+                                    key: 'cv',
+                                    label: 'Xem CV PDF & Phân tích JD',
+                                    description: 'Mở màn hình kép xem hồ sơ ứng viên',
+                                    icon: FileText,
+                                    tone: 'indigo',
+                                    onClick: () => openWorkspaceForCandidate(c.id, 'pdf'),
+                                  },
+                                  {
+                                    key: 'blind',
+                                    label: 'Kiểm tra Hội đồng & Bảo mật',
+                                    description: `Tiến độ ${m.submittedCount}/${m.panelSize} giám khảo`,
+                                    icon: ShieldCheck,
+                                    tone: 'violet',
+                                    onClick: () => openWorkspaceForCandidate(c.id, 'blind'),
+                                  },
+                                  {
+                                    key: 'history',
+                                    label: 'Quét trùng & Nhật ký vòng',
+                                    description: 'Đối chiếu lịch sử nộp hồ sơ',
+                                    icon: Clock,
+                                    tone: 'blue',
+                                    onClick: () => openWorkspaceForCandidate(c.id, 'history'),
+                                  },
+                                  ...(c.interviewScheduledAt
+                                    ? ([
+                                      {
+                                        key: 'ics',
+                                        label: 'Tải lịch hẹn (.ICS)',
+                                        description: c.interviewScheduledAt,
+                                        icon: Download,
+                                        tone: 'emerald',
+                                        dividerBefore: true,
+                                        onClick: () => downloadIcsFile(c, jobTitle),
+                                      },
+                                    ] satisfies RowActionItem[])
+                                    : []),
+                                ]}
+                              />
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
-                >
-                  {mySh?.submitted ? '✓' : '⏳'} {m.submittedCount}/{m.panelSize}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
+                </tbody>
+              </table>
+            </div>
+          </div>
 
-      {/* =====================================================================
-          SPLIT-SCREEN WORKSPACE (LEFT: CV & BLIND LOCK | RIGHT: SCORECARD)
-         ===================================================================== */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+          {filteredCandidates.length > 0 && (
+            <TablePagination
+              currentPage={queuePage}
+              pageSize={queuePageSize}
+              totalItems={filteredCandidates.length}
+              onPageChange={setQueuePage}
+              onPageSizeChange={(sz) => {
+                setQueuePageSize(sz);
+                setQueuePage(1);
+              }}
+              itemName="ứng viên trong hàng đợi"
+            />
+          )}
+        </div>
+      ) : (
+        /* =====================================================================
+           STEP 2: SPLIT-SCREEN WORKSPACE (MỞ SAU KHI CHỌN THAO TÁC TỪ BẢNG)
+           ===================================================================== */
+        <div className="space-y-4">
+          {/* Active Candidate Navigation Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-slate-200/90 bg-white px-5 py-3.5 shadow-xs">
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setWorkspaceOpen(false)}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-bold text-slate-700 transition-colors hover:bg-slate-100"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>Quay lại Bảng Hàng Đợi</span>
+              </button>
+
+              <div className="hidden h-6 w-px bg-slate-200 sm:block" />
+
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-sm font-extrabold text-slate-900">
+                    {evalCandidate.fullName}
+                  </h3>
+                  <span className="rounded-md bg-violet-50 px-2 py-0.5 font-mono text-[10px] font-bold text-violet-700 ring-1 ring-violet-200/80">
+                    {evalCandidate.stageCode}
+                  </span>
+                  <span
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[10px] font-bold',
+                      evalMetrics.allSubmitted
+                        ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
+                        : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200',
+                    )}
+                  >
+                    {evalMetrics.allSubmitted ? (
+                      <Unlock className="h-2.5 w-2.5" />
+                    ) : (
+                      <Lock className="h-2.5 w-2.5" />
+                    )}
+                    {evalMetrics.submittedCount}/{evalMetrics.panelSize} phiếu
+                  </span>
+                </div>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  {jobTitle} · Ngưỡng đạt:{' '}
+                  <strong className="font-mono text-emerald-700">{passThreshold.toFixed(1)}</strong>
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              {filteredCandidates.length > 1 && (
+                <div className="inline-flex items-center gap-1 rounded-2xl border border-slate-200 bg-slate-50/70 p-1">
+                  <button
+                    type="button"
+                    disabled={activeCandidateIdx <= 0}
+                    onClick={() => {
+                      const prevCand = filteredCandidates[activeCandidateIdx - 1];
+                      if (prevCand) {
+                        onSelectCandidate(prevCand.id);
+                        setObserverSheetId(null);
+                      }
+                    }}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-bold text-slate-700 transition-colors hover:bg-white disabled:cursor-not-allowed disabled:opacity-40"
+                    title="Ứng viên trước"
+                  >
+                    <ArrowLeft className="h-3 w-3" />
+                    <span>Trước</span>
+                  </button>
+                  <span className="px-1.5 font-mono text-[10px] font-bold text-slate-500">
+                    {activeCandidateIdx >= 0 ? activeCandidateIdx + 1 : 1}/{filteredCandidates.length}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={activeCandidateIdx < 0 || activeCandidateIdx >= filteredCandidates.length - 1}
+                    onClick={() => {
+                      const nextCand = filteredCandidates[activeCandidateIdx + 1];
+                      if (nextCand) {
+                        onSelectCandidate(nextCand.id);
+                        setObserverSheetId(null);
+                      }
+                    }}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-bold text-slate-700 transition-colors hover:bg-white disabled:cursor-not-allowed disabled:opacity-40"
+                    title="Ứng viên tiếp theo"
+                  >
+                    <span>Tiếp</span>
+                    <ArrowRight className="h-3 w-3" />
+                  </button>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setQuestionGuideOpen(true)}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-2xl border border-violet-200 bg-violet-50/80 px-3.5 py-2 text-xs font-bold text-violet-800 shadow-2xs transition-all hover:bg-violet-100 active:scale-95"
+              >
+                <BookOpen className="h-3.5 w-3.5 text-violet-600" />
+                Bộ Câu Hỏi Gợi Ý
+              </button>
+
+              {isAssignedInterviewer ? (
+                <span className="inline-flex items-center gap-1.5 rounded-2xl bg-violet-100 px-3 py-2 font-bold text-violet-900 ring-1 ring-violet-300">
+                  <UserCheck className="h-3.5 w-3.5 text-violet-700" />
+                  Giám khảo: {currentUser.fullName}
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 rounded-2xl bg-amber-50 px-3 py-2 font-bold text-amber-900 ring-1 ring-amber-300">
+                  <Lock className="h-3.5 w-3.5 text-amber-600" />
+                  Quan sát ({currentUser.role})
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* SPLIT-SCREEN WORKSPACE (LEFT: CV & BLIND LOCK | RIGHT: SCORECARD) */}
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         {/* LEFT PANE: CV SNAPSHOT + BLIND LOCK STATUS + LOGS */}
         <div className="flex flex-col rounded-3xl border border-slate-200/90 bg-white p-5 shadow-xs lg:col-span-6">
           <div className="mb-4 border-b border-slate-100 pb-3">
@@ -471,12 +975,12 @@ export const EvaluationStudioView: React.FC<EvaluationStudioProps> = ({
               tabs={[
                 {
                   value: 'pdf',
-                  label: 'CV PDF Snapshot (S3.7)',
+                  label: 'Hồ sơ CV PDF',
                   icon: <FileText className="h-3.5 w-3.5" />,
                 },
                 {
                   value: 'blind',
-                  label: 'Hội đồng & Blind Lock',
+                  label: 'Hội đồng & Bảo mật',
                   badge: `${evalMetrics.submittedCount}/${evalMetrics.panelSize}`,
                   icon: evalMetrics.allSubmitted ? (
                     <Unlock className="h-3.5 w-3.5 text-emerald-600" />
@@ -503,7 +1007,7 @@ export const EvaluationStudioView: React.FC<EvaluationStudioProps> = ({
                   </span>
                   {evalCandidate.isReturningCandidate && (
                     <span className="rounded-xl bg-amber-50 px-2.5 py-1 text-[10px] font-bold text-amber-800 ring-1 ring-amber-300">
-                      Ứng viên cũ liên kết (D09)
+                      Ứng viên từng ứng tuyển
                     </span>
                   )}
                 </div>
@@ -529,23 +1033,34 @@ export const EvaluationStudioView: React.FC<EvaluationStudioProps> = ({
                   className="h-[480px] w-full rounded-2xl border border-slate-200 bg-white"
                 />
               ) : (
-                <div className="mx-auto rounded-2xl border border-slate-200/90 bg-white p-6 text-slate-900 shadow-sm space-y-4">
-                  <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
+                <div className="mx-auto rounded-2xl border border-slate-200/90 bg-white p-5 sm:p-6 text-slate-900 shadow-sm space-y-4">
+                  <div className="space-y-3 border-b border-slate-100 pb-4">
                     <div>
                       <span className="inline-block rounded-lg bg-blue-50 px-2.5 py-0.5 font-mono text-[10px] font-bold text-blue-700 ring-1 ring-blue-200/60">
-                        CURRICULUM VITAE — SNAPSHOT PDF (S3.7)
+                        HỒ SƠ CV ĐÍNH KÈM
                       </span>
-                      <h2 className="mt-1.5 text-lg font-extrabold text-slate-900">
+                      <h2 className="mt-2 text-lg font-extrabold text-slate-900">
                         {evalCandidate.fullName}
                       </h2>
-                      <p className="text-xs font-semibold text-blue-600">
-                        Ứng tuyển vị trí: {jobTitle} · Vòng hiện tại: {evalCandidate.stageCode}
+                      <p className="mt-0.5 text-xs font-semibold text-blue-600">
+                        Ứng tuyển vị trí: {jobTitle} · Vòng hiện tại:{' '}
+                        <span className="font-mono font-bold text-indigo-700">{evalCandidate.stageCode}</span>
                       </p>
                     </div>
-                    <div className="rounded-xl bg-slate-50 px-3 py-2 text-right font-mono text-[11px] text-slate-600 border border-slate-200/70">
-                      <p className="font-bold text-slate-800">{evalCandidate.email}</p>
-                      <p>{evalCandidate.phone}</p>
-                      <p className="text-[10px] text-slate-400">Nộp ngày: {evalCandidate.appliedAt}</p>
+
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-xl border border-slate-200/80 bg-slate-50/90 px-3.5 py-2.5 font-mono text-[11px] text-slate-600">
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
+                        <Mail className="h-3.5 w-3.5 text-blue-600 shrink-0" />
+                        {evalCandidate.email}
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <Phone className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                        {evalCandidate.phone}
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 text-slate-500">
+                        <Clock className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                        Nộp ngày: {evalCandidate.appliedAt}
+                      </span>
                     </div>
                   </div>
 
@@ -560,37 +1075,46 @@ export const EvaluationStudioView: React.FC<EvaluationStudioProps> = ({
                       </p>
 
                       {cvAnalysis && (
-                        <div className="mt-3 grid grid-cols-1 gap-2 rounded-xl border border-indigo-200/80 bg-indigo-50/50 p-3 sm:grid-cols-3">
-                          <div>
-                            <p className="text-[10px] font-bold text-indigo-700 uppercase">
+                        <div className="mt-3 space-y-2.5 rounded-xl border border-indigo-200/80 bg-indigo-50/50 p-3.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-200/60 pb-2">
+                            <span className="text-[10px] font-bold text-indigo-700 uppercase tracking-wider">
                               Độ khớp hồ sơ CV
-                            </p>
-                            <p className="font-mono text-sm font-black text-indigo-900">
-                              {cvAnalysis.autoFitPercent}% · {cvAnalysis.screeningLabel}
-                            </p>
+                            </span>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="rounded-lg bg-white px-2.5 py-0.5 font-mono text-sm font-black text-indigo-900 ring-1 ring-indigo-200 tabular-nums">
+                                {cvAnalysis.autoFitPercent}%
+                              </span>
+                              <span className="rounded-lg bg-indigo-100/90 px-2.5 py-0.5 text-[11px] font-bold text-indigo-800">
+                                {cvAnalysis.screeningLabel}
+                              </span>
+                            </div>
                           </div>
-                          <div>
-                            <p className="text-[10px] font-bold text-indigo-700 uppercase">
-                              Từ khóa khớp JD
-                            </p>
-                            <p className="text-[11px] font-semibold text-slate-700">
-                              {cvAnalysis.matchedKeywords.length > 0
-                                ? cvAnalysis.matchedKeywords.join(', ')
-                                : 'Chưa phát hiện từ khóa trực tiếp'}
-                            </p>
+
+                          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                            <div>
+                              <p className="text-[10px] font-bold text-indigo-700 uppercase">
+                                Từ khóa khớp JD
+                              </p>
+                              <p className="mt-0.5 text-[11px] font-semibold text-slate-700">
+                                {cvAnalysis.matchedKeywords.length > 0
+                                  ? cvAnalysis.matchedKeywords.join(', ')
+                                  : 'Chưa phát hiện từ khóa trực tiếp'}
+                              </p>
+                            </div>
+                            <div>
+                              <p className="text-[10px] font-bold text-indigo-700 uppercase">
+                                Điểm cần đào sâu
+                              </p>
+                              <p className="mt-0.5 text-[11px] text-slate-600">
+                                {cvAnalysis.unmatchedFocus.length > 0
+                                  ? cvAnalysis.unmatchedFocus.slice(0, 3).join(', ')
+                                  : 'Phù hợp yêu cầu cơ bản'}
+                              </p>
+                            </div>
                           </div>
-                          <div>
-                            <p className="text-[10px] font-bold text-indigo-700 uppercase">
-                              Điểm cần đào sâu
-                            </p>
-                            <p className="text-[11px] text-slate-600">
-                              {cvAnalysis.unmatchedFocus.length > 0
-                                ? cvAnalysis.unmatchedFocus.slice(0, 3).join(', ')
-                                : 'Phù hợp yêu cầu cơ bản'}
-                            </p>
-                          </div>
+
                           {evalCandidate.cvReview && (
-                            <div className="sm:col-span-3 border-t border-indigo-200/70 pt-2 text-[11px] text-indigo-950">
+                            <div className="border-t border-indigo-200/70 pt-2 text-[11px] text-indigo-950">
                               <strong>Ghi chú Sàng lọc CV ({evalCandidate.cvReview.reviewedByName}):</strong>{' '}
                               "{evalCandidate.cvReview.note}"
                             </div>
@@ -614,7 +1138,7 @@ export const EvaluationStudioView: React.FC<EvaluationStudioProps> = ({
                         </p>
                         <p>
                           Phòng họp:{' '}
-                          <span className="font-mono font-bold text-violet-700 underline">
+                          <span className="break-all font-mono font-bold text-violet-700 underline">
                             {evalCandidate.meetingLink || evalCandidate.interviewLocation || '—'}
                           </span>
                         </p>
@@ -623,34 +1147,32 @@ export const EvaluationStudioView: React.FC<EvaluationStudioProps> = ({
 
                     {/* Quick Rubric Checklist inside CV View */}
                     <div className="rounded-xl border border-slate-200/80 bg-white p-3.5">
-                      <div className="flex items-center justify-between mb-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
                         <h4 className="font-bold text-slate-900 uppercase text-[11px] tracking-wider">
                           3. Barem Tiêu chí Cần Thẩm định ({criteria.length} tiêu chí = 100%)
                         </h4>
                         <button
                           type="button"
                           onClick={() => setQuestionGuideOpen(true)}
-                          className="cursor-pointer text-[11px] font-bold text-violet-600 hover:underline"
+                          className="cursor-pointer text-[11px] font-bold text-violet-600 hover:underline shrink-0"
                         >
                           Xem câu hỏi gợi ý →
                         </button>
                       </div>
-                      <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                      <div className="grid grid-cols-1 gap-1.5">
                         {criteria.map((c) => (
                           <div
                             key={c.id}
-                            className="flex items-center justify-between rounded-lg bg-slate-50 px-2.5 py-1.5 text-[11px]"
+                            className="flex items-center justify-between gap-3 rounded-lg bg-slate-50 px-3 py-2 text-[11px]"
                           >
-                            <span className="font-semibold text-slate-700 truncate pr-2">
-                              {c.name}
-                            </span>
-                            <div className="flex items-center gap-1 shrink-0">
+                            <span className="font-semibold text-slate-800">{c.name}</span>
+                            <div className="flex items-center gap-1.5 shrink-0">
                               {c.isKnockout && (
-                                <span className="rounded bg-red-100 px-1.5 py-0.2 text-[9px] font-bold text-red-700">
+                                <span className="rounded bg-red-100 px-1.5 py-0.5 text-[9px] font-bold text-red-700">
                                   Knock-out
                                 </span>
                               )}
-                              <span className="font-mono font-bold text-blue-700">
+                              <span className="rounded bg-blue-50 px-2 py-0.5 font-mono font-bold text-blue-700">
                                 {c.weightPercent}%
                               </span>
                             </div>
@@ -680,12 +1202,12 @@ export const EvaluationStudioView: React.FC<EvaluationStudioProps> = ({
                     {evalMetrics.allSubmitted ? (
                       <>
                         <Unlock className="h-4 w-4 text-emerald-600" />
-                        Đã mở khóa Blind Mode (100% Hội đồng đã nộp phiếu — S4.8)
+                        Đã mở khóa điểm tổng hợp (100% Hội đồng đã nộp phiếu)
                       </>
                     ) : (
                       <>
                         <Lock className="h-4 w-4 text-violet-600" />
-                        Đang kích hoạt Blind Evaluation Lock (Chống Groupthink Bias — D06, S4.5–S4.7)
+                        Đang bật Chế độ Bảo mật Đánh giá Độc lập
                       </>
                     )}
                   </p>
@@ -695,7 +1217,7 @@ export const EvaluationStudioView: React.FC<EvaluationStudioProps> = ({
                 </div>
                 <p className="mt-1.5 text-[11px] text-slate-600 leading-relaxed">
                   {evalMetrics.allSubmitted
-                    ? 'Tất cả thành viên hội đồng đã hoàn tất nộp phiếu độc lập. Điểm trung bình từng tiêu chí, độ lệch Δ_i và nhận xét chéo đã được mở khóa.'
+                    ? 'Tất cả thành viên hội đồng đã hoàn tất nộp phiếu độc lập. Điểm trung bình từng tiêu chí, độ lệch Δᵢ và nhận xét chéo đã được mở khóa.'
                     : 'Khi chưa đủ 100% hội đồng nộp phiếu, mỗi giám khảo chỉ thấy được phiếu của chính mình; điểm và nhận xét của các thành viên khác được khóa kín hoàn toàn.'}
                 </p>
               </div>
@@ -705,7 +1227,7 @@ export const EvaluationStudioView: React.FC<EvaluationStudioProps> = ({
                 <div className="rounded-2xl border border-slate-200 bg-slate-50/60 p-3.5 space-y-2">
                   <p className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
                     <Scale className="h-3.5 w-3.5 text-blue-600" />
-                    Bảng Tổng Hợp Độ Lệch Hội Đồng (Cross-Panel Calibration Matrix)
+                    Bảng Tổng Hợp Độ Lệch Điểm Hội Đồng
                   </p>
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-[11px]">
@@ -714,7 +1236,7 @@ export const EvaluationStudioView: React.FC<EvaluationStudioProps> = ({
                           <th className="py-1.5 pr-2">Tiêu chí</th>
                           <th className="px-2 py-1.5 text-center">Trọng số</th>
                           <th className="px-2 py-1.5 text-center">Điểm TB</th>
-                          <th className="px-2 py-1.5 text-center">Độ lệch Δ_i</th>
+                          <th className="px-2 py-1.5 text-center">Độ lệch Δᵢ</th>
                           <th className="py-1.5 pl-2 text-right">Trạng thái</th>
                         </tr>
                       </thead>
@@ -836,7 +1358,7 @@ export const EvaluationStudioView: React.FC<EvaluationStudioProps> = ({
                         <div className="mt-2.5 flex items-center gap-2 rounded-xl border border-dashed border-violet-200 bg-violet-50/40 px-3 py-2 text-[11px] text-violet-800">
                           <EyeOff className="h-3.5 w-3.5 text-violet-600 shrink-0" />
                           <span>
-                            Điểm số & nhận xét đang được niêm phong bởi <strong>Blind Evaluation Guard (D06)</strong> cho tới khi đủ {evalMetrics.panelSize}/{evalMetrics.panelSize} phiếu.
+                            Điểm số & nhận xét đang được bảo mật độc lập cho tới khi đủ {evalMetrics.panelSize}/{evalMetrics.panelSize} phiếu.
                           </span>
                         </div>
                       )}
@@ -853,7 +1375,7 @@ export const EvaluationStudioView: React.FC<EvaluationStudioProps> = ({
               items={[
                 {
                   id: 'dedup',
-                  title: 'Kiểm tra Trùng lặp Hồ sơ (Candidate Deduplication D09)',
+                  title: 'Kiểm tra Trùng lặp Hồ sơ Ứng viên',
                   content: evalCandidate.isReturningCandidate ? (
                     <p className="text-amber-800 font-medium">
                       ⚠️ Phát hiện ứng viên cũ nộp lại: {evalCandidate.previousApplicationsNote}
@@ -903,12 +1425,12 @@ export const EvaluationStudioView: React.FC<EvaluationStudioProps> = ({
                       <h4 className="text-sm font-extrabold text-slate-900">
                         {evalCandidate.sheets.length === 0
                           ? 'Hồ sơ chưa xếp lịch & phân công Hội đồng Phỏng vấn'
-                          : 'Niêm phong Chấm điểm Mù (Blind Evaluation Lock — D10, S4.7)'}
+                          : 'Chế độ Bảo mật Đánh giá Độc lập'}
                       </h4>
                       <p className="text-xs leading-relaxed text-slate-600">
                         {evalCandidate.sheets.length === 0
-                          ? 'Ứng viên hiện đang ở giai đoạn sàng lọc hoặc chưa có hội đồng phỏng vấn. HR cần tạo lịch phỏng vấn và chọn 1–5 giám khảo (S3.13) trước khi mở phiếu chấm điểm.'
-                          : `Bạn đang đăng nhập với quyền quan sát (${currentUser.role}). Theo quy tắc D10 / S4.7, hệ thống niêm phong toàn bộ điểm chi tiết và nhận xét cho tới khi 100% thành viên hội đồng hoàn tất nộp phiếu.`}
+                          ? 'Ứng viên hiện đang ở giai đoạn sàng lọc hoặc chưa có hội đồng phỏng vấn. Nhân sự cần tạo lịch phỏng vấn và chọn 1–5 giám khảo trước khi mở phiếu chấm điểm.'
+                          : `Bạn đang xem ở chế độ quan sát (${currentUser.role}). Điểm chi tiết và nhận xét của các giám khảo được giữ bảo mật cho tới khi 100% thành viên hội đồng hoàn tất nộp phiếu.`}
                       </p>
                     </div>
                   </div>
@@ -957,7 +1479,7 @@ export const EvaluationStudioView: React.FC<EvaluationStudioProps> = ({
               </div>
 
               <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3.5 text-[11px] text-slate-500">
-                Mẹo kiểm tra: Sau khi tất cả giám khảo trong hội đồng nhấn <strong>Nộp phiếu độc lập</strong>, bảng điểm từng tiêu chí, độ lệch Δ_i và điểm tổng kết S sẽ tự động mở khóa tại đây.
+                Mẹo kiểm tra: Sau khi tất cả giám khảo trong hội đồng nhấn <strong>Nộp phiếu độc lập</strong>, bảng điểm từng tiêu chí, độ lệch Δᵢ và điểm tổng kết S sẽ tự động mở khóa tại đây.
               </div>
             </div>
           ) : (
@@ -974,10 +1496,10 @@ export const EvaluationStudioView: React.FC<EvaluationStudioProps> = ({
               <div className="rounded-2xl border border-indigo-200 bg-indigo-50/70 p-3.5 text-xs text-indigo-950 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span>
-                    Đã mở khóa Blind Lock ({currentUser.role} — chế độ xem tổng hợp). Chọn giám khảo để xem chi tiết phiếu đã nộp:
+                    Đã mở khóa điểm tổng hợp ({currentUser.role} — chế độ xem tổng hợp). Chọn giám khảo để xem chi tiết phiếu đã nộp:
                   </span>
                   <span className="rounded-lg bg-emerald-100 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-800">
-                    S_tổng = {evalMetrics.overallScore?.toFixed(2) ?? '—'}
+                    S tổng = {evalMetrics.overallScore?.toFixed(2) ?? '—'}
                   </span>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
@@ -1006,8 +1528,7 @@ export const EvaluationStudioView: React.FC<EvaluationStudioProps> = ({
                   <ShieldCheck className="h-4 w-4 text-emerald-600 shrink-0" />
                   <span>
                     Phiếu đánh giá của bạn đã được nộp lúc{' '}
-                    <strong>{activeSheet.submittedAt || 'hôm nay'}</strong> và được khóa bất biến
-                    (Immutable Scorecard — D06, S4.3).
+                    <strong>{activeSheet.submittedAt || 'hôm nay'}</strong> và được lưu cố định không thể chỉnh sửa.
                   </span>
                 </div>
                 <span className="rounded-lg bg-emerald-200/80 px-2 py-0.5 font-mono text-[10px] font-extrabold text-emerald-950 shrink-0">
@@ -1043,7 +1564,7 @@ export const EvaluationStudioView: React.FC<EvaluationStudioProps> = ({
                         </span>
                         {criterion.isKnockout && (
                           <span className="rounded-lg bg-red-100 px-2 py-0.5 text-[10px] font-bold text-red-700 ring-1 ring-red-200">
-                            Điểm liệt nếu ≤ 1.5 (D05)
+                            Điểm liệt nếu ≤ 1.5
                           </span>
                         )}
                       </div>
@@ -1179,7 +1700,7 @@ export const EvaluationStudioView: React.FC<EvaluationStudioProps> = ({
             <div className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200/90 bg-slate-50/70 p-4 text-xs sm:grid-cols-2">
               <div>
                 <label className="block font-bold text-slate-700">
-                  Khuyến nghị Tuyển dụng (S4.1)
+                  Khuyến nghị Tuyển dụng
                 </label>
                 <ModernSelect<RecommendationType>
                   disabled={isReadOnly}
@@ -1273,7 +1794,7 @@ export const EvaluationStudioView: React.FC<EvaluationStudioProps> = ({
                     : 'border border-amber-300/80 bg-amber-500 hover:bg-amber-400 text-slate-950',
                 )}
               >
-              {activeSheet.submitted ? 'Thử Nộp Lại (Test Chặn Bất Biến S4.3)' : '✓ Xác Nhận & Nộp Phiếu Độc Lập (S4.1)'}
+              {activeSheet.submitted ? 'Phiếu Đã Khóa Cố Định' : '✓ Xác Nhận & Nộp Phiếu Độc Lập'}
               </button>
             )}
           </div>
@@ -1281,6 +1802,8 @@ export const EvaluationStudioView: React.FC<EvaluationStudioProps> = ({
           )}
         </div>
       </div>
+    </div>
+      )}
 
       {/* =====================================================================
           ISOLATED MODAL 1: XÁC NHẬN NỘP PHIẾU BẤT BIẾN (IMMUTABLE SUBMIT DIALOG)
@@ -1289,8 +1812,8 @@ export const EvaluationStudioView: React.FC<EvaluationStudioProps> = ({
       <AnimatedSpringDialog
         open={confirmSubmitOpen}
         onOpenChange={setConfirmSubmitOpen}
-        title="Xác Nhận Nộp Phiếu Chấm Điểm Bất Biến (Immutable Scorecard)"
-        subtitle={`Ứng viên: ${evalCandidate.fullName} • Giám khảo: ${activeSheet.interviewerName} (Quy tắc D06 / S4.3)`}
+        title="Xác Nhận Nộp Phiếu Chấm Điểm"
+        subtitle={`Ứng viên: ${evalCandidate.fullName} • Giám khảo: ${activeSheet.interviewerName}`}
       >
         <div className="space-y-4 text-xs">
           <div className="rounded-2xl border border-amber-200 bg-gradient-to-r from-amber-50/90 via-orange-50/50 to-white p-4 text-amber-950">
@@ -1299,9 +1822,8 @@ export const EvaluationStudioView: React.FC<EvaluationStudioProps> = ({
               Lưu ý quan trọng trước khi khóa phiếu:
             </p>
             <p className="mt-1 text-[11px] leading-relaxed text-amber-900">
-              Theo quy định <strong>D06 (S4.3)</strong>, sau khi bạn nhấn xác nhận nộp phiếu, toàn
-              bộ điểm số và nhận xét sẽ được ghi nhận <strong>bất biến (Immutable)</strong> vào cơ
-              sở dữ liệu và không thể chỉnh sửa lại.
+              Để đảm bảo tính khách quan, sau khi bạn nhấn xác nhận nộp phiếu, toàn bộ điểm số và nhận
+              xét sẽ được lưu cố định trên hệ thống và không thể chỉnh sửa lại.
             </p>
           </div>
 

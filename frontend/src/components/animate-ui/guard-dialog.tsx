@@ -1,7 +1,7 @@
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import * as Dialog from '@radix-ui/react-dialog';
 import { AlertTriangle, Calendar, ShieldAlert, X } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import React from 'react';
 import { resolveGuardMessage } from '@/lib/errors';
 
@@ -27,6 +27,7 @@ interface GuardAlertDialogProps {
  * đồng thời kích hoạt hiệu ứng rung ngang tinh tế (Shake Keyframes) báo hiệu chốt chặn.
  */
 export const GuardAlertDialog: React.FC<GuardAlertDialogProps> = ({ violation, onClose }) => {
+  const prefersReduced = useReducedMotion();
   const open = Boolean(violation?.open);
   const resolved = resolveGuardMessage(violation?.code, violation?.message);
   const isKnockout = violation?.code === 'GUARD_DISQUALIFIED';
@@ -41,25 +42,33 @@ export const GuardAlertDialog: React.FC<GuardAlertDialogProps> = ({ violation, o
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
-                transition={{ duration: 0.18 }}
+                transition={{ duration: prefersReduced ? 0.01 : 0.18 }}
                 className="fixed inset-0 z-50 bg-slate-800/40 backdrop-blur-xs"
               />
             </AlertDialog.Overlay>
             <AlertDialog.Content asChild>
               <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
                 <motion.div
-                  initial={{ opacity: 0, scale: 0.92, y: 12 }}
-                  animate={{
-                    opacity: 1,
-                    scale: 1,
-                    y: 0,
-                    x: [0, -10, 10, -7, 7, -4, 4, 0],
-                  }}
-                  exit={{ opacity: 0, scale: 0.94, y: 8 }}
-                  transition={{
-                    scale: { type: 'spring', stiffness: 380, damping: 26 },
-                    x: { duration: 0.44, ease: 'easeInOut' },
-                  }}
+                  initial={prefersReduced ? { opacity: 0 } : { opacity: 0, scale: 0.92, y: 12 }}
+                  animate={
+                    prefersReduced
+                      ? { opacity: 1 }
+                      : {
+                          opacity: 1,
+                          scale: 1,
+                          y: 0,
+                          x: [0, -10, 10, -7, 7, -4, 4, 0],
+                        }
+                  }
+                  exit={prefersReduced ? { opacity: 0 } : { opacity: 0, scale: 0.94, y: 8 }}
+                  transition={
+                    prefersReduced
+                      ? { duration: 0.08 }
+                      : {
+                          scale: { type: 'spring', stiffness: 380, damping: 26 },
+                          x: { duration: 0.44, ease: 'easeInOut' },
+                        }
+                  }
                   className="w-full max-w-md rounded-2xl border border-red-200 bg-white p-6 shadow-2xl"
                 >
                   <div className="flex items-start gap-4">
@@ -152,6 +161,8 @@ export const AnimatedSpringDialog: React.FC<AnimatedModalProps> = ({
   icon,
   iconClassName = 'bg-blue-50 text-blue-600',
 }) => {
+  const prefersReduced = useReducedMotion();
+
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <AnimatePresence>
@@ -162,16 +173,21 @@ export const AnimatedSpringDialog: React.FC<AnimatedModalProps> = ({
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
+                transition={{ duration: prefersReduced ? 0.01 : 0.18 }}
                 className="fixed inset-0 z-50 bg-slate-800/40 backdrop-blur-xs"
               />
             </Dialog.Overlay>
             <Dialog.Content asChild>
               <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
                 <motion.div
-                  initial={{ opacity: 0, scale: 0.93, y: 16 }}
-                  animate={{ opacity: 1, scale: 1, y: 0 }}
-                  exit={{ opacity: 0, scale: 0.95, y: 10 }}
-                  transition={{ type: 'spring', stiffness: 360, damping: 28 }}
+                  initial={prefersReduced ? { opacity: 0 } : { opacity: 0, scale: 0.93, y: 16 }}
+                  animate={prefersReduced ? { opacity: 1 } : { opacity: 1, scale: 1, y: 0 }}
+                  exit={prefersReduced ? { opacity: 0 } : { opacity: 0, scale: 0.95, y: 10 }}
+                  transition={
+                    prefersReduced
+                      ? { duration: 0.08 }
+                      : { type: 'spring', stiffness: 360, damping: 28 }
+                  }
                   className={`flex max-h-[90vh] w-full flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl ${maxWidthClass}`}
                 >
                   <div className="flex shrink-0 items-start justify-between border-b border-slate-100 pb-4">

@@ -30,7 +30,8 @@ Tuyệt đối không dùng màu lòe loẹt tự phát. Sử dụng bảng màu
 | :--- | :--- | :--- | :--- |
 | **Background (App Canvas)** | `#F8FAFC` | `bg-slate-50` / `--color-background` | Nền tổng thể vùng làm việc & nền bảng Kanban |
 | **Surface / Card** | `#FFFFFF` | `bg-white` / `--color-card` | Thẻ ứng viên Kanban, khung phiếu chấm, bảng dữ liệu |
-| **Sidebar / Elevated Surface** | `#0F172A` | `bg-slate-900` | Thanh điều hướng Admin/HR bên trái (tạo độ tương phản chuyên nghiệp) |
+| **Sidebar / Elevated Surface** | `#FFFFFF` | `bg-white border-r border-slate-200` + Luminous Role Pills | Thanh điều hướng sáng hiện đại (Zero Harsh Black Policy — cấm `bg-slate-900`/`bg-slate-950`) |
+| **Search Action (Amber Standard)** | `#F59E0B` | `bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold` | Nút Tìm kiếm chuyên biệt trên mọi thanh lọc danh sách/bảng |
 | **Foreground (Primary Text)** | `#0F172A` | `text-slate-900` / `--color-foreground` | Tiêu đề, họ tên ứng viên, điểm tổng kết |
 | **Muted Foreground** | `#475569` | `text-slate-600` / `--color-muted-foreground` | Email, SĐT, thời gian nộp, nhãn phụ (đảm bảo tương phản $\ge 4.5:1$) |
 | **Primary (Brand Action)** | `#2563EB` | `bg-blue-600` / `indigo-600` | Nút hành động chính, Tab đang chọn, thanh trượt điểm bình thường |
@@ -99,6 +100,11 @@ npx @animate-ui/cli@latest animate all
     * Nếu có bất kỳ tiêu chí `isKnockout` nào bị kéo xuống $\le 1.5$: Thanh tiến trình và khung điểm chuyển ngay sang màu **Đỏ (`#DC2626`)** kèm nhãn cảnh báo `"CẢNH BÁO ĐIỂM LIỆT (KNOCK-OUT)"`.
     * Nếu không dính điểm liệt và $S \ge \text{passScoreThreshold}$: Màu **Xanh lục (`#059669`)**.
     * Nếu $S < \text{passScoreThreshold}$: Màu **Vàng cam (`#D97706`)**.
+
+### 4.5. Bộ 3 Chuẩn Tương tác Bắt buộc trên Mọi Portal (`AGENTS.md` V2)
+* **Hero Banner Luminous theo Role:** Cấm màu đen gắt (`bg-slate-900`/`bg-slate-950`/`bg-black`). Dùng gradient sáng đặc trưng từng vai trò (`ADMIN`: Indigo→Violet→Blue; `HR`: Blue→Indigo→Cyan; `HIRING_MANAGER`: Emerald→Teal→Cyan; `INTERVIEWER`: Violet→Indigo→Purple; `CANDIDATE`: Sky→Indigo→Blue).
+* **100% Isolated Action Modals (`AnimatedSpringDialog`):** Mọi thao tác Tạo/Sửa/Duyệt/Từ chối/Chấm điểm/Khóa tài khoản mở trong `AnimatedSpringDialog` (`guard-dialog.tsx`), cấm form bung inline hoặc modal tự chế `bg-slate-950`.
+* **Search Amber + `ModernSelect` + `TablePagination`:** Mọi bảng/danh sách phải có ô tìm kiếm + nút **Tìm kiếm** (`bg-amber-500 text-slate-950`), bộ lọc `ModernSelect` (`modern-select.tsx`) + nút đặt lại `RotateCcw`, và phân trang `TablePagination` (`table-pagination.tsx`) mặc định **`pageSize = 10`** (`10 / 20 / 50`).
 
 ---
 

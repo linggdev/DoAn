@@ -118,6 +118,7 @@ export interface CvReviewRecord {
 export interface CandidateCardData {
   id: number;
   jobId: number;
+  activeInterviewId?: number | null;
   fullName: string;
   email: string;
   phone: string;

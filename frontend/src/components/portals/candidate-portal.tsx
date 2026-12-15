@@ -40,10 +40,12 @@ import {
   Video,
   X,
 } from 'lucide-react';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatedSpringDialog } from '@/components/animate-ui/guard-dialog';
 import { ModernSelect, ModernSelectOption } from '@/components/animate-ui/modern-select';
+import { RowActionItem, RowSettingsMenu } from '@/components/animate-ui/row-settings-menu';
 import { TablePagination } from '@/components/animate-ui/table-pagination';
+import type { PublicTrackPayload } from '@/lib/backend-sync';
 import {
   AccountUser,
   CandidateCardData,
@@ -60,6 +62,8 @@ interface CandidatePortalProps {
   currentUser: AccountUser;
   jobs: JobItem[];
   candidates: CandidateCardData[];
+  backendOnline?: boolean;
+  onLookupTrackingToken?: (token: string) => Promise<PublicTrackPayload | null>;
   onApplyJob: (payload: {
     jobId: number;
     fullName: string;
@@ -68,7 +72,8 @@ interface CandidatePortalProps {
     experience: string;
     resumeFileName: string;
     resumeDataUrl?: string;
-  }) => string | null;
+    resumeFile?: File | null;
+  }) => Promise<string | null> | string | null;
   onTriggerGuard: (code: string, message: string, jobTitle: string) => void;
   onSelectSection: (section: string) => void;
 }
@@ -89,7 +94,7 @@ const STAGE_META: Record<
     stepIndex: 1,
     label: '1. Tiếp Nhận Hồ Sơ',
     shortLabel: 'Tiếp nhận',
-    description: 'Hồ sơ đã được ghi nhận trên hệ thống và cấp mã Magic Link bảo mật.',
+    description: 'Hồ sơ đã được ghi nhận trên hệ thống và cấp mã tra cứu bảo mật.',
     color: 'bg-blue-500',
     badgeBg: 'bg-blue-50',
     badgeText: 'text-blue-700',
@@ -155,6 +160,8 @@ export const CandidatePortalView: React.FC<CandidatePortalProps> = ({
   currentUser,
   jobs,
   candidates,
+  backendOnline,
+  onLookupTrackingToken,
   onApplyJob,
   onTriggerGuard,
   onSelectSection,
@@ -187,6 +194,7 @@ export const CandidatePortalView: React.FC<CandidatePortalProps> = ({
     `CV_${currentUser.fullName.replace(/\s+/g, '_')}.pdf`,
   );
   const [resumeDataUrl, setResumeDataUrl] = useState<string | undefined>(undefined);
+  const [resumeFile, setResumeFile] = useState<File | null>(null);
   const [successBanner, setSuccessBanner] = useState<string | null>(null);
 
   // ---------------------------------------------------------------------------
@@ -214,6 +222,22 @@ export const CandidatePortalView: React.FC<CandidatePortalProps> = ({
   // ---------------------------------------------------------------------------
   const [tokenInput, setTokenInput] = useState(candidates[0]?.trackingToken ?? '');
   const [searchedToken, setSearchedToken] = useState(candidates[0]?.trackingToken ?? '');
+  const [remoteTrackResult, setRemoteTrackResult] = useState<PublicTrackPayload | null>(null);
+
+  useEffect(() => {
+    const token = searchedToken.trim();
+    if (!token || !backendOnline || !onLookupTrackingToken) {
+      setRemoteTrackResult(null);
+      return;
+    }
+    let active = true;
+    void onLookupTrackingToken(token).then((res) => {
+      if (active) setRemoteTrackResult(res);
+    });
+    return () => {
+      active = false;
+    };
+  }, [searchedToken, backendOnline, onLookupTrackingToken]);
 
   // ---------------------------------------------------------------------------
   // COMPUTED DATA: MY APPLICATIONS & FILTERING
@@ -329,7 +353,7 @@ export const CandidatePortalView: React.FC<CandidatePortalProps> = ({
     if (!isPdf) {
       onTriggerGuard(
         'APPLY_INVALID_FILE',
-        `File "${file.name}" không đúng định dạng. Hệ thống chỉ chấp nhận file CV định dạng .PDF (S3.2).`,
+        `Tệp "${file.name}" không đúng định dạng. Hệ thống chỉ chấp nhận tệp CV định dạng .PDF.`,
         applyModalJob?.title ?? 'Ứng tuyển',
       );
       e.target.value = '';
@@ -338,13 +362,14 @@ export const CandidatePortalView: React.FC<CandidatePortalProps> = ({
     if (file.size > 5 * 1024 * 1024) {
       onTriggerGuard(
         'APPLY_INVALID_FILE',
-        `File "${file.name}" vượt quá dung lượng cho phép (> 5MB — S3.2).`,
+        `Tệp "${file.name}" vượt quá dung lượng cho phép (> 5MB).`,
         applyModalJob?.title ?? 'Ứng tuyển',
       );
       e.target.value = '';
       return;
     }
     setResumeFileName(file.name);
+    setResumeFile(file);
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
@@ -377,7 +402,7 @@ export const CandidatePortalView: React.FC<CandidatePortalProps> = ({
       {
         code: 'APPLIED',
         label: 'Nộp Hồ Sơ',
-        desc: 'Hồ sơ đã được lưu trữ & cấp mã Magic Link bảo mật.',
+        desc: 'Hồ sơ đã được lưu trữ và cấp mã tra cứu bảo mật.',
         stepNum: 1,
       },
       {
@@ -431,7 +456,7 @@ export const CandidatePortalView: React.FC<CandidatePortalProps> = ({
                 type="button"
                 onClick={() => copyToClipboard(cand.trackingToken)}
                 className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1 text-xs font-bold text-slate-700 shadow-2xs hover:bg-slate-50 transition-all active:scale-95"
-                title="Sao chép toàn bộ mã Magic Link"
+                title="Sao chép toàn bộ mã tra cứu hồ sơ"
               >
                 {copiedToken === cand.trackingToken ? (
                   <>
@@ -449,7 +474,7 @@ export const CandidatePortalView: React.FC<CandidatePortalProps> = ({
               {cand.isReturningCandidate && (
                 <span className="inline-flex items-center gap-1 rounded-xl bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-800 ring-1 ring-amber-300">
                   <Sparkles className="h-3.5 w-3.5 text-amber-600" />
-                  Ứng viên liên kết lịch sử (D09)
+                  Đã từng ứng tuyển trước đây
                 </span>
               )}
             </div>
@@ -477,21 +502,99 @@ export const CandidatePortalView: React.FC<CandidatePortalProps> = ({
           </div>
 
           <div className="flex flex-col items-end gap-1.5">
-            <span
-              className={cn(
-                'inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-extrabold shadow-2xs ring-1',
-                cand.stageCode === 'HIRED' && 'bg-emerald-50 text-emerald-800 ring-emerald-300',
-                cand.stageCode === 'OFFER' && 'bg-amber-50 text-amber-900 ring-amber-300',
-                cand.stageCode === 'INTERVIEW' && 'bg-violet-50 text-violet-800 ring-violet-300',
-                cand.stageCode === 'TEST' && 'bg-indigo-50 text-indigo-800 ring-indigo-300',
-                cand.stageCode === 'SCREENING' && 'bg-sky-50 text-sky-800 ring-sky-300',
-                cand.stageCode === 'APPLIED' && 'bg-blue-50 text-blue-800 ring-blue-300',
-                cand.stageCode === 'REJECTED' && 'bg-slate-100 text-slate-700 ring-slate-300',
-              )}
-            >
-              <span className={cn('h-2 w-2 rounded-full', currentMeta.color)} />
-              {currentMeta.label}
-            </span>
+            <div className="flex items-center gap-2">
+              <span
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-extrabold shadow-2xs ring-1',
+                  cand.stageCode === 'HIRED' && 'bg-emerald-50 text-emerald-800 ring-emerald-300',
+                  cand.stageCode === 'OFFER' && 'bg-amber-50 text-amber-900 ring-amber-300',
+                  cand.stageCode === 'INTERVIEW' && 'bg-violet-50 text-violet-800 ring-violet-300',
+                  cand.stageCode === 'TEST' && 'bg-indigo-50 text-indigo-800 ring-indigo-300',
+                  cand.stageCode === 'SCREENING' && 'bg-sky-50 text-sky-800 ring-sky-300',
+                  cand.stageCode === 'APPLIED' && 'bg-blue-50 text-blue-800 ring-blue-300',
+                  cand.stageCode === 'REJECTED' && 'bg-slate-100 text-slate-700 ring-slate-300',
+                )}
+              >
+                <span className={cn('h-2 w-2 rounded-full', currentMeta.color)} />
+                {currentMeta.label}
+              </span>
+
+              <RowSettingsMenu
+                compact
+                accent="sky"
+                label="Cài đặt"
+                ariaLabel={`Thao tác hồ sơ ${job?.title ?? cand.fullName}`}
+                items={[
+                  {
+                    key: 'copy-token',
+                    label: 'Sao chép mã Tracking Token',
+                    description: 'Sao chép mã tra cứu độc lập vào bộ nhớ tạm',
+                    icon: Copy,
+                    tone: 'sky',
+                    onClick: () => copyToClipboard(cand.trackingToken),
+                  },
+                  {
+                    key: 'track-public',
+                    label: 'Tra cứu trực tiếp tiến trình',
+                    description: 'Mở trang tra cứu công khai với mã hồ sơ này',
+                    icon: FileSearch,
+                    tone: 'indigo',
+                    onClick: () => {
+                      setTokenInput(cand.trackingToken);
+                      setSearchedToken(cand.trackingToken);
+                      onSelectSection('cand-track');
+                    },
+                  },
+                  ...(job
+                    ? [
+                        {
+                          key: 'view-job',
+                          label: 'Xem chi tiết vị trí',
+                          description: `Thông tin ${job.title} • Phòng ${job.department}`,
+                          icon: Eye,
+                          tone: 'blue',
+                          dividerBefore: true,
+                          onClick: () => setViewingJob(job),
+                        } satisfies RowActionItem,
+                      ]
+                    : []),
+                  ...(cand.stageCode === 'INTERVIEW' && cand.interviewScheduledAt
+                    ? [
+                        {
+                          key: 'prep-guide',
+                          label: 'Hướng dẫn chuẩn bị PV',
+                          description: 'Xem checklist & thông tin hội đồng phỏng vấn',
+                          icon: BookOpen,
+                          tone: 'violet',
+                          dividerBefore: true,
+                          onClick: () => setInterviewPrepCand({ cand, job }),
+                        } satisfies RowActionItem,
+                        {
+                          key: 'download-ics',
+                          label: 'Tải lịch .ics vào máy',
+                          description: `Lịch ${cand.interviewScheduledAt} (${cand.interviewDurationMinutes ?? 45}p)`,
+                          icon: Download,
+                          tone: 'violet',
+                          onClick: () => downloadIcsFile(cand, job?.title ?? 'Phỏng vấn Tuyển dụng'),
+                        } satisfies RowActionItem,
+                      ]
+                    : []),
+                  ...(cand.stageCode === 'OFFER' || cand.stageCode === 'HIRED'
+                    ? [
+                        {
+                          key: 'open-offer',
+                          label: 'Mở Thư mời nhận việc',
+                          description: `Đãi ngộ đề xuất: ${cand.offerSalary || 'Thỏa thuận'}`,
+                          icon: Award,
+                          tone: 'emerald',
+                          dividerBefore: true,
+                          onClick: () => setViewingOfferCand({ cand, job }),
+                        } satisfies RowActionItem,
+                      ]
+                    : []),
+                ]}
+              />
+            </div>
             <span className="text-[11px] text-slate-400">
               SLA phản hồi: Trong vòng 48h làm việc
             </span>
@@ -506,7 +609,7 @@ export const CandidatePortalView: React.FC<CandidatePortalProps> = ({
               Lộ trình ứng tuyển 6 giai đoạn (Candidate Pipeline Progress)
             </span>
             <span className="text-[11px] font-mono text-slate-500 font-normal">
-              Quy tắc D15: Công khai tiến trình — Bảo mật điểm số nội bộ
+              Công khai tiến trình — Bảo mật đánh giá nội bộ
             </span>
           </p>
 
@@ -583,7 +686,7 @@ export const CandidatePortalView: React.FC<CandidatePortalProps> = ({
                   </span>
                 </p>
                 <p className="text-[11px] text-slate-500">
-                  Hội đồng phỏng vấn đã được phân công theo nguyên tắc Khóa Điểm Chéo (D06 / S4.5).
+                  Hội đồng phỏng vấn đã được phân công để đánh giá độc lập và khách quan.
                 </p>
               </div>
 
@@ -621,7 +724,7 @@ export const CandidatePortalView: React.FC<CandidatePortalProps> = ({
                   {cand.offerApprovedByHm && (
                     <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800 ring-1 ring-emerald-300">
                       <ShieldCheck className="h-3 w-3 text-emerald-700" />
-                      HM đã phê duyệt (D11)
+                      Trưởng bộ phận đã phê duyệt
                     </span>
                   )}
                 </div>
@@ -690,19 +793,19 @@ export const CandidatePortalView: React.FC<CandidatePortalProps> = ({
       {/* =======================================================================
           CANDIDATE HERO & EXPERIENCE OVERVIEW
          ======================================================================= */}
-      <div className="relative overflow-hidden rounded-3xl border border-sky-300/60 bg-gradient-to-r from-sky-500 via-blue-600 to-indigo-600 p-6 sm:p-7 text-white shadow-xl">
+      <div className="relative overflow-hidden rounded-3xl border border-sky-300/60 bg-gradient-to-br from-sky-600 via-indigo-600 to-blue-600 p-6 sm:p-7 text-white shadow-xl">
         <div className="relative z-10 flex flex-wrap items-center justify-between gap-6">
           <div className="max-w-2xl space-y-2">
             <div className="inline-flex items-center gap-2 rounded-xl bg-white/20 px-3 py-1 font-mono text-[11px] font-bold text-white shadow-2xs backdrop-blur-md">
               <Sparkles className="h-3.5 w-3.5 text-amber-300" />
-              CANDIDATE CAREER & JOURNEY HUB (S2.13, S3.1–S3.7, D15)
+              CỔNG CƠ HỘI NGHỀ NGHIỆP & HÀNH TRÌNH ỨNG VIÊN
             </div>
             <h2 className="text-xl sm:text-2xl font-black tracking-tight text-white drop-shadow-xs">
               Trung Tâm Cơ Hội Nghề Nghiệp & Hành Trình Tuyển Dụng
             </h2>
             <p className="text-xs sm:text-sm text-sky-100/95 leading-relaxed">
-              Khám phá các vị trí mở tuyển, nộp hồ sơ chuẩn hóa PDF, tra cứu tiến độ thời gian thực
-              bằng mã Magic Link độc lập và nhận thông báo lịch phỏng vấn một cách minh bạch.
+              Khám phá các vị trí đang mở tuyển, nộp hồ sơ định dạng PDF, tra cứu tiến độ thời gian
+              thực bằng mã hồ sơ cá nhân và nhận thông báo lịch phỏng vấn minh bạch.
             </p>
           </div>
 
@@ -713,7 +816,7 @@ export const CandidatePortalView: React.FC<CandidatePortalProps> = ({
               <p className="mt-1 font-mono text-2xl font-black text-white">
                 {jobs.filter((j) => j.status === 'PUBLISHED').length}
               </p>
-              <p className="text-[10px] text-sky-200/80">Requisitions</p>
+              <p className="text-[10px] text-sky-200/80">Vị trí</p>
             </div>
 
             <div className="rounded-2xl border border-white/20 bg-white/10 p-3 backdrop-blur-md text-center">
@@ -733,11 +836,11 @@ export const CandidatePortalView: React.FC<CandidatePortalProps> = ({
             </div>
 
             <div className="rounded-2xl border border-white/20 bg-white/10 p-3 backdrop-blur-md text-center">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-sky-200">Bảo mật D15</p>
+              <p className="text-[10px] font-bold uppercase tracking-wider text-sky-200">Bảo mật hồ sơ</p>
               <p className="mt-1 font-mono text-xs font-black text-white">
-                100% PRIVATE
+                100% RIÊNG TƯ
               </p>
-              <p className="text-[10px] text-sky-200/80">Zero Leakage</p>
+              <p className="text-[10px] text-sky-200/80">An toàn dữ liệu</p>
             </div>
           </div>
         </div>
@@ -787,7 +890,7 @@ export const CandidatePortalView: React.FC<CandidatePortalProps> = ({
                   Danh Sách Vị Trí Đang Mở Tuyển ({filteredPublishedJobs.length} vị trí)
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Lọc theo phòng ban, cấp bậc, tìm kiếm từ khóa và chọn nộp CV chuẩn định dạng PDF (≤ 5MB — S3.2).
+                  Lọc theo phòng ban, cấp bậc, tìm kiếm từ khóa và chọn nộp CV định dạng PDF (≤ 5MB).
                 </p>
               </div>
 
@@ -940,109 +1043,177 @@ export const CandidatePortalView: React.FC<CandidatePortalProps> = ({
               {paginatedPublishedJobs.map((job) => {
                 const alreadyApplied = myApplications.some((c) => c.jobId === job.id);
                 const remainingSlots = Math.max(0, job.headcount - job.filledCount);
+                const fillPercent =
+                  job.headcount > 0 ? Math.min(100, Math.round((job.filledCount / job.headcount) * 100)) : 0;
+
+                const openApplyOrCheckGuard = () => {
+                  if (alreadyApplied) {
+                    onTriggerGuard(
+                      'APPLY_DUPLICATE_JOB',
+                      `Bạn đã nộp hồ sơ cho vị trí "${job.title}" trước đó. Hệ thống không cho phép nộp trùng nhiều đơn vào cùng một vị trí.`,
+                      job.title,
+                    );
+                    return;
+                  }
+                  setApplyModalJob(job);
+                  setApplyFullName(currentUser.fullName);
+                  setApplyEmail(currentUser.email);
+                  setApplyPhone(currentUser.phone);
+                };
 
                 return (
                   <div
                     key={job.id}
-                    className="flex flex-col justify-between rounded-3xl border border-slate-200/90 bg-white p-6 shadow-xs transition-all hover:border-slate-300 hover:shadow-md"
+                    className="flex flex-col justify-between rounded-3xl border border-slate-200/90 bg-white p-6 shadow-xs transition-all hover:border-sky-300 hover:shadow-md"
                   >
                     <div>
-                      {/* Department and Headcount badges */}
-                      <div className="flex items-start justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 rounded-xl bg-sky-50 px-2.5 py-1 font-mono text-[11px] font-bold text-sky-700 ring-1 ring-sky-200/60">
-                          <Building2 className="h-3 w-3 text-sky-600" />
-                          Phòng {job.department}
-                        </span>
+                      {/* Card Header: Department + Fixed 2-line Title + Sky RowSettingsMenu */}
+                      <div className="flex min-h-[4.25rem] items-start justify-between gap-3">
+                        <div className="min-w-0 flex-1">
+                          <span className="inline-flex items-center gap-1.5 rounded-xl bg-sky-50 px-2.5 py-1 font-mono text-[11px] font-bold text-sky-700 ring-1 ring-sky-200/60">
+                            <Building2 className="h-3 w-3 shrink-0 text-sky-600" />
+                            Phòng {job.department}
+                          </span>
+                          <h3 className="mt-2 min-h-[2.75rem] text-base font-extrabold leading-snug text-slate-900 line-clamp-2">
+                            {job.title}
+                          </h3>
+                        </div>
 
-                        <span
-                          className={cn(
-                            'rounded-xl px-2.5 py-1 font-mono text-[11px] font-bold ring-1',
-                            remainingSlots > 0
-                              ? 'bg-emerald-50 text-emerald-700 ring-emerald-200'
-                              : 'bg-amber-50 text-amber-800 ring-amber-200',
-                          )}
-                        >
-                          Còn {remainingSlots}/{job.headcount} chỉ tiêu
-                        </span>
+                        <RowSettingsMenu
+                          compact
+                          accent="sky"
+                          label="Cài đặt"
+                          ariaLabel={`Thao tác vị trí ${job.title}`}
+                          items={[
+                            {
+                              key: 'detail',
+                              label: 'Xem chi tiết vị trí',
+                              description: 'Mô tả công việc, yêu cầu & mức lương đề xuất',
+                              icon: Eye,
+                              tone: 'sky',
+                              onClick: () => setViewingJob(job),
+                            },
+                            {
+                              key: 'apply',
+                              label: alreadyApplied ? 'Kiểm tra trạng thái nộp lại' : 'Ứng tuyển ngay',
+                              description: alreadyApplied
+                                ? 'Bạn đã nộp hồ sơ cho vị trí này'
+                                : `Còn ${remainingSlots} / ${job.headcount} chỉ tiêu`,
+                              icon: Send,
+                              tone: alreadyApplied ? 'amber' : 'emerald',
+                              dividerBefore: true,
+                              onClick: openApplyOrCheckGuard,
+                            },
+                          ]}
+                        />
                       </div>
 
-                      {/* Job Title and Salary */}
-                      <h3 className="mt-3 text-base font-extrabold text-slate-900 leading-snug line-clamp-2">
-                        {job.title}
-                      </h3>
+                      {/* 3-Column Sky KPI Strip */}
+                      <div className="mt-4 grid grid-cols-3 gap-2 rounded-2xl border border-sky-100 bg-sky-50/40 p-3 text-center">
+                        <div className="border-r border-sky-100/80 pr-2">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                            Mức lương
+                          </p>
+                          <p
+                            className="mt-1 truncate font-mono text-xs font-extrabold text-emerald-700"
+                            title={job.salaryRange}
+                          >
+                            {job.salaryRange}
+                          </p>
+                        </div>
 
-                      <p className="mt-1 font-mono text-xs font-extrabold text-emerald-700 flex items-center gap-1">
-                        <DollarSign className="h-3.5 w-3.5 text-emerald-600" />
-                        Mức lương: {job.salaryRange}
-                      </p>
+                        <div className="border-r border-sky-100/80 px-1">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                            Chỉ tiêu còn
+                          </p>
+                          <p className="mt-1 font-mono text-sm font-black text-sky-700">
+                            {remainingSlots}/{job.headcount}
+                          </p>
+                        </div>
 
-                      {/* Description snippet */}
-                      <div className="mt-3.5 rounded-2xl bg-slate-50/70 p-3.5 text-xs text-slate-600 space-y-2">
+                        <div className="pl-1">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                            Trạng thái
+                          </p>
+                          <p
+                            className={cn(
+                              'mt-1 text-xs font-extrabold',
+                              alreadyApplied
+                                ? 'text-emerald-700'
+                                : remainingSlots > 0
+                                  ? 'text-indigo-700'
+                                  : 'text-amber-700',
+                            )}
+                          >
+                            {alreadyApplied ? 'Đã nộp' : remainingSlots > 0 ? 'Đang mở' : 'Sắp đủ'}
+                          </p>
+                        </div>
+                      </div>
+
+                      {/* Recruitment Fill Progress Bar */}
+                      <div className="mt-3.5">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="font-semibold text-slate-500">Tiến độ lấp đầy</span>
+                          <span className="font-mono font-bold text-sky-700">
+                            {job.filledCount}/{job.headcount} đã nhận việc ({fillPercent}%)
+                          </span>
+                        </div>
+                        <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                          <div
+                            className={cn(
+                              'h-full rounded-full transition-all duration-500',
+                              fillPercent >= 100
+                                ? 'bg-emerald-500'
+                                : 'bg-gradient-to-r from-sky-500 to-indigo-500',
+                            )}
+                            style={{ width: `${fillPercent}%` }}
+                          />
+                        </div>
+                      </div>
+
+                      {/* Fixed-Height Description & Requirements Box */}
+                      <div className="mt-3.5 min-h-[4.5rem] rounded-2xl border border-slate-100 bg-slate-50/70 p-3 text-xs text-slate-600 space-y-1.5">
                         <p className="line-clamp-2">
                           <strong className="text-slate-900">Mô tả:</strong> {job.description}
                         </p>
-                        <p className="line-clamp-2 font-mono text-[11px] text-slate-500">
+                        <p className="line-clamp-1 font-mono text-[11px] text-slate-500">
                           <strong className="text-slate-900">Yêu cầu:</strong> {job.requirements}
                         </p>
                       </div>
                     </div>
 
-                    {/* Card Actions Footer */}
-                    <div className="mt-5 border-t border-slate-100 pt-4 space-y-3">
-                      <div className="flex items-center justify-between text-xs">
-                        {alreadyApplied ? (
-                          <span className="inline-flex items-center gap-1.5 font-bold text-emerald-700">
-                            <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                            Đã nộp hồ sơ
-                          </span>
-                        ) : (
-                          <span className="text-[11px] text-slate-400">
-                            Chấp nhận CV PDF (≤ 5MB)
-                          </span>
-                        )}
-
-                        <button
-                          type="button"
-                          onClick={() => setViewingJob(job)}
-                          className="inline-flex cursor-pointer items-center gap-1 font-bold text-blue-600 hover:text-blue-800 transition-colors"
-                        >
-                          <Eye className="h-3.5 w-3.5" />
-                          Xem chi tiết
-                        </button>
-                      </div>
+                    {/* Streamlined Single-CTA Footer */}
+                    <div className="mt-4 flex items-center justify-between gap-3 border-t border-slate-100 pt-3.5">
+                      {alreadyApplied ? (
+                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700">
+                          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                          Đã nộp hồ sơ
+                        </span>
+                      ) : (
+                        <span className="text-[11px] font-medium text-slate-500">
+                          Chấp nhận CV PDF (≤ 5MB)
+                        </span>
+                      )}
 
                       <button
                         type="button"
-                        onClick={() => {
-                          if (alreadyApplied) {
-                            onTriggerGuard(
-                              'APPLY_DUPLICATE_JOB',
-                              `Bạn đã nộp hồ sơ cho vị trí "${job.title}" trước đó (S3.6 — HTTP 409). Hệ thống chặn việc nộp trùng nhiều đơn vào cùng 1 chiến dịch.`,
-                              job.title,
-                            );
-                            return;
-                          }
-                          setApplyModalJob(job);
-                          setApplyFullName(currentUser.fullName);
-                          setApplyEmail(currentUser.email);
-                          setApplyPhone(currentUser.phone);
-                        }}
+                        onClick={openApplyOrCheckGuard}
                         className={cn(
-                          'w-full cursor-pointer rounded-2xl py-2.5 text-xs font-extrabold shadow-xs transition-all active:scale-98 flex items-center justify-center gap-1.5',
+                          'shrink-0 cursor-pointer inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold shadow-xs transition-all active:scale-95',
                           alreadyApplied
-                            ? 'border border-slate-300 bg-slate-100 text-slate-700 hover:bg-slate-200'
-                            : 'border border-amber-300/80 bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-amber-500/10',
+                            ? 'border border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200'
+                            : 'bg-sky-600 hover:bg-sky-500 text-white shadow-sky-600/20',
                         )}
                       >
                         {alreadyApplied ? (
                           <>
-                            <CheckCircle2 className="h-4 w-4 text-slate-600" />
-                            Đã Nộp (Thử Kiểm Tra Chặn S3.6)
+                            <CheckCircle2 className="h-3.5 w-3.5 text-slate-600" />
+                            Đã Nộp Hồ Sơ
                           </>
                         ) : (
                           <>
-                            <Upload className="h-4 w-4" />
-                            Ứng Tuyển Ngay (Nộp CV PDF)
+                            <Upload className="h-3.5 w-3.5" />
+                            Ứng Tuyển Ngay
                           </>
                         )}
                       </button>
@@ -1116,39 +1287,47 @@ export const CandidatePortalView: React.FC<CandidatePortalProps> = ({
                               </span>
                             )}
                           </td>
-                          <td className="px-4 py-3.5 text-right space-x-2">
-                            <button
-                              type="button"
-                              onClick={() => setViewingJob(job)}
-                              className="cursor-pointer rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50 transition-all active:scale-95"
-                            >
-                              Chi tiết
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (alreadyApplied) {
-                                  onTriggerGuard(
-                                    'APPLY_DUPLICATE_JOB',
-                                    `Bạn đã nộp hồ sơ cho vị trí "${job.title}" trước đó (S3.6 — HTTP 409).`,
-                                    job.title,
-                                  );
-                                  return;
-                                }
-                                setApplyModalJob(job);
-                                setApplyFullName(currentUser.fullName);
-                                setApplyEmail(currentUser.email);
-                                setApplyPhone(currentUser.phone);
-                              }}
-                              className={cn(
-                                'cursor-pointer rounded-xl px-3 py-1.5 text-xs font-extrabold transition-all active:scale-95',
-                                alreadyApplied
-                                  ? 'border border-slate-300 bg-slate-100 text-slate-600 hover:bg-slate-200'
-                                  : 'border border-amber-300/80 bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-xs',
-                              )}
-                            >
-                              {alreadyApplied ? 'Nộp Lại' : 'Ứng Tuyển'}
-                            </button>
+                          <td className="px-4 py-3.5 text-right">
+                            <RowSettingsMenu
+                              compact
+                              accent="sky"
+                              label="Cài đặt"
+                              ariaLabel={`Thao tác vị trí ${job.title}`}
+                              items={[
+                                {
+                                  key: 'detail',
+                                  label: 'Xem chi tiết vị trí',
+                                  description: 'Mô tả công việc, yêu cầu & mức lương đề xuất',
+                                  icon: Eye,
+                                  tone: 'indigo',
+                                  onClick: () => setViewingJob(job),
+                                },
+                                {
+                                  key: 'apply',
+                                  label: alreadyApplied ? 'Kiểm tra trạng thái nộp lại' : 'Ứng tuyển ngay',
+                                  description: alreadyApplied
+                                    ? 'Bạn đã nộp hồ sơ cho vị trí này'
+                                    : `Còn ${remainingSlots} / ${job.headcount} chỉ tiêu`,
+                                  icon: Send,
+                                  tone: alreadyApplied ? 'amber' : 'emerald',
+                                  dividerBefore: true,
+                                  onClick: () => {
+                                    if (alreadyApplied) {
+                                      onTriggerGuard(
+                                        'APPLY_DUPLICATE_JOB',
+                                        `Bạn đã nộp hồ sơ cho vị trí "${job.title}" trước đó.`,
+                                        job.title,
+                                      );
+                                      return;
+                                    }
+                                    setApplyModalJob(job);
+                                    setApplyFullName(currentUser.fullName);
+                                    setApplyEmail(currentUser.email);
+                                    setApplyPhone(currentUser.phone);
+                                  },
+                                },
+                              ]}
+                            />
                           </td>
                         </tr>
                       );
@@ -1370,19 +1549,18 @@ export const CandidatePortalView: React.FC<CandidatePortalProps> = ({
             <div className="border-b border-slate-100 pb-4">
               <div className="flex items-center gap-2">
                 <span className="rounded-lg bg-sky-50 px-2.5 py-0.5 font-mono text-xs font-bold text-sky-700">
-                  PUBLIC TRACKING ENDPOINT (D15 / SPEC 001)
+                  CỔNG TRA CỨU TIẾN ĐỘ CÔNG KHAI
                 </span>
                 <span className="rounded-lg bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-800">
                   Bảo mật tuyệt đối
                 </span>
               </div>
               <h3 className="mt-2 text-base font-extrabold text-slate-900">
-                Tra Cứu Tiến Trình Tuyển Dụng Công Khai Bằng Mã Magic Link
+                Tra Cứu Tiến Trình Tuyển Dụng Bằng Mã Hồ Sơ
               </h3>
               <p className="mt-1 text-xs text-slate-500 max-w-3xl leading-relaxed">
-                Theo quyết định kiến trúc <strong>D15</strong>, ứng viên có thể tra cứu trạng thái
-                tiến trình 6 giai đoạn và lịch phỏng vấn một cách minh bạch nhưng{' '}
-                <strong>tuyệt đối không bị rò rỉ điểm số nội bộ hay nhận xét của hội đồng</strong>.
+                Ứng viên có thể tra cứu trạng thái tiến trình và lịch phỏng vấn một cách minh bạch
+                thông qua mã tra cứu cá nhân trong khi toàn bộ đánh giá nội bộ vẫn được bảo mật.
               </p>
             </div>
 
@@ -1400,7 +1578,7 @@ export const CandidatePortalView: React.FC<CandidatePortalProps> = ({
                   type="text"
                   value={tokenInput}
                   onChange={(e) => setTokenInput(e.target.value)}
-                  placeholder="Nhập mã tracking_token (VD: 8f91a2c0-1122-4b33-9900-atsdemo00101)..."
+                  placeholder="Nhập mã tra cứu hồ sơ (VD: 8f91a2c0-1122-4b33-9900-atsdemo00101)..."
                   className="w-full rounded-2xl border border-slate-200/90 bg-white py-2.5 pr-8 pl-10 font-mono text-xs shadow-2xs transition-all focus:border-amber-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-400/20"
                 />
                 {tokenInput && (
@@ -1454,16 +1632,70 @@ export const CandidatePortalView: React.FC<CandidatePortalProps> = ({
           {/* Searched Token Result */}
           {(() => {
             const found = candidates.find((c) => c.trackingToken === searchedToken);
+            if (!found && remoteTrackResult) {
+              return (
+                <div className="rounded-3xl border border-sky-200 bg-white p-6 shadow-xs space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                    <div>
+                      <span className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2.5 py-0.5 text-[11px] font-bold text-sky-700 ring-1 ring-sky-200">
+                        <ShieldCheck className="h-3.5 w-3.5" />
+                        Tra cứu trực tuyến từ hệ thống
+                      </span>
+                      <h4 className="mt-2 text-base font-extrabold text-slate-900">
+                        {remoteTrackResult.candidateName} — {remoteTrackResult.jobTitle}
+                      </h4>
+                      <p className="text-xs text-slate-500">
+                        Phòng ban: {remoteTrackResult.departmentName} · Mã tra cứu:{' '}
+                        <span className="font-mono font-bold text-slate-700">
+                          {remoteTrackResult.trackingToken}
+                        </span>
+                      </p>
+                    </div>
+                    <span
+                      className={cn(
+                        'rounded-2xl px-3.5 py-1.5 text-xs font-extrabold',
+                        remoteTrackResult.isHired
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : remoteTrackResult.isRejected
+                            ? 'bg-slate-100 text-slate-700'
+                            : 'bg-indigo-100 text-indigo-800',
+                      )}
+                    >
+                      {remoteTrackResult.publicStatus}
+                    </span>
+                  </div>
+
+                  <p className="rounded-2xl bg-slate-50 p-4 text-xs leading-relaxed text-slate-700">
+                    {remoteTrackResult.description}
+                  </p>
+
+                  {remoteTrackResult.interview && (
+                    <div className="rounded-2xl border border-violet-200 bg-violet-50/60 p-4 text-xs space-y-1">
+                      <p className="font-bold text-violet-900">Thông tin lịch phỏng vấn:</p>
+                      <p className="text-violet-800">
+                        Thời gian: {new Date(remoteTrackResult.interview.scheduledAt).toLocaleString('vi-VN')} (
+                        {remoteTrackResult.interview.durationMinutes} phút)
+                      </p>
+                      {remoteTrackResult.interview.meetingLink && (
+                        <p className="font-mono text-[11px] text-violet-700">
+                          Phòng họp: {remoteTrackResult.interview.meetingLink}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            }
             if (!found) {
               return (
                 <div className="rounded-3xl border border-red-200 bg-red-50/70 p-8 text-center text-xs font-bold text-red-700 shadow-xs">
                   <AlertCircle className="mx-auto h-8 w-8 text-red-500 mb-2" />
                   <p className="text-sm">Không tìm thấy hồ sơ tương ứng</p>
                   <p className="mt-1 font-mono text-[11px] font-normal text-red-600">
-                    Mã tra cứu "{searchedToken}" không tồn tại trên hệ thống (HTTP 404 TRACK_NOT_FOUND).
+                    Mã tra cứu "{searchedToken}" không tồn tại trên hệ thống.
                   </p>
                   <p className="mt-2 text-slate-500 font-normal">
-                    Vui lòng kiểm tra lại mã Magic Link trong email xác nhận hoặc chọn một mã trong danh sách gợi ý phía trên.
+                    Vui lòng kiểm tra lại mã tra cứu trong email xác nhận hoặc chọn một mã trong danh sách gợi ý phía trên.
                   </p>
                 </div>
               );
@@ -1522,7 +1754,7 @@ export const CandidatePortalView: React.FC<CandidatePortalProps> = ({
                 Chính sách bảo mật hồ sơ & Cam kết phản hồi
               </p>
               <p className="text-[11px] text-sky-900 leading-relaxed">
-                Hồ sơ của bạn được mã hóa an toàn trên hệ thống. Sau khi nộp, hệ thống sẽ tự động cấp mã Magic Link để bạn theo dõi tiến trình trực tuyến mà không cần đăng nhập phức tạp.
+                Hồ sơ của bạn được mã hóa an toàn trên hệ thống. Sau khi nộp, hệ thống sẽ tự động cấp mã tra cứu riêng để bạn theo dõi tiến trình trực tuyến mà không cần thao tác phức tạp.
               </p>
             </div>
 
@@ -1560,13 +1792,13 @@ export const CandidatePortalView: React.FC<CandidatePortalProps> = ({
         open={Boolean(applyModalJob)}
         onOpenChange={(open) => !open && setApplyModalJob(null)}
         title={`Nộp Hồ Sơ Ứng Tuyển: ${applyModalJob?.title ?? ''}`}
-        subtitle="Hệ thống tự động chuẩn hóa Email/SĐT (D09), kiểm tra file PDF ≤ 5MB (S3.2) và tạo mã Magic Link theo dõi"
+        subtitle="Tải lên CV định dạng .PDF (tối đa 5MB) để nhận mã tra cứu tiến độ hồ sơ trực tuyến"
       >
         <form
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault();
             if (!applyModalJob) return;
-            const token = onApplyJob({
+            const token = await onApplyJob({
               jobId: applyModalJob.id,
               fullName: applyFullName,
               email: applyEmail,
@@ -1574,10 +1806,11 @@ export const CandidatePortalView: React.FC<CandidatePortalProps> = ({
               experience: applyExperience,
               resumeFileName,
               resumeDataUrl,
+              resumeFile,
             });
             if (token) {
               setSuccessBanner(
-                `Đã nộp thành công hồ sơ vào vị trí "${applyModalJob.title}"! Mã tra cứu Magic Link của bạn: ${token}`,
+                `Đã nộp thành công hồ sơ vào vị trí "${applyModalJob.title}"! Mã tra cứu hồ sơ của bạn: ${token}`,
               );
               setTokenInput(token);
               setSearchedToken(token);
@@ -1640,7 +1873,7 @@ export const CandidatePortalView: React.FC<CandidatePortalProps> = ({
                 <Upload className="h-5 w-5 text-sky-600 shrink-0" />
                 <div>
                   <p className="font-bold text-slate-800">
-                    Đính kèm tệp CV định dạng .PDF (Tối đa 5MB — S3.2)
+                    Đính kèm tệp CV định dạng .PDF (Tối đa 5MB)
                   </p>
                   <p className="font-mono text-[11px] text-sky-700 font-bold">
                     Tệp đang chọn: {resumeFileName}
@@ -1663,7 +1896,7 @@ export const CandidatePortalView: React.FC<CandidatePortalProps> = ({
           <div className="rounded-2xl bg-amber-50/70 p-3 border border-amber-200/80 text-[11px] text-amber-900 flex items-center gap-2">
             <Sparkles className="h-4 w-4 text-amber-600 shrink-0" />
             <span>
-              <strong>Cơ chế D09:</strong> Nếu bạn từng ứng tuyển vị trí khác tại doanh nghiệp, hệ
+              <strong>Lưu ý:</strong> Nếu bạn từng ứng tuyển vị trí khác tại doanh nghiệp, hệ
               thống sẽ tự động nhận diện và liên kết lịch sử để tối ưu hóa quá trình xét duyệt.
             </span>
           </div>
@@ -1707,7 +1940,7 @@ export const CandidatePortalView: React.FC<CandidatePortalProps> = ({
                   </p>
                 </div>
                 <span className="rounded-xl bg-emerald-100 px-3 py-1 font-mono text-xs font-bold text-emerald-800 ring-1 ring-emerald-300">
-                  APPROVED (D11)
+                  ĐÃ PHÊ DUYỆT
                 </span>
               </div>
 
@@ -1773,7 +2006,7 @@ export const CandidatePortalView: React.FC<CandidatePortalProps> = ({
               <div className="flex items-center justify-between rounded-2xl bg-emerald-50/80 p-3 border border-emerald-200 text-xs text-emerald-950">
                 <span className="flex items-center gap-1.5 font-bold">
                   <ShieldCheck className="h-4 w-4 text-emerald-600" />
-                  Chữ ký điện tử: Đã phê duyệt bởi Trưởng bộ phận (D11 / S3.19)
+                  Chữ ký điện tử: Đã phê duyệt bởi Trưởng bộ phận phụ trách
                 </span>
                 <span className="font-mono text-[11px] text-emerald-800">
                   Xác thực hệ thống ATS

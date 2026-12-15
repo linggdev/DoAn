@@ -8,11 +8,8 @@
 ## Cấu trúc
 ```text
 backend/src/modules/recruitment/
-  recruitment.module.ts
-  requisitions.controller.ts  requisitions.service.ts
-  jobs.controller.ts  jobs.service.ts  public-jobs.controller.ts
-  criteria.rules.ts            # validateCriteria (hàm thuần)
-  dto/*
+  recruitment.module.ts       # RequisitionsController/Service, JobsController/Service, PublicJobsController
+  criteria.rules.ts           # validateCriteria (hàm thuần)
 backend/src/shared/domain/stage-rules.ts   # thứ tự vòng, vòng bắt buộc, nextStage()
 ```
 
@@ -34,5 +31,5 @@ backend/src/shared/domain/stage-rules.ts   # thứ tự vòng, vòng bắt buộ
 | GET | `/api/public/jobs/:id` | Public | |
 
 ## Mã lỗi
-`REQ_INVALID_HEADCOUNT` · `REQ_NOT_PENDING` · `REQ_NOT_APPROVED` · `REQ_ALREADY_HAS_JOB` · `JOB_CONFIG_LOCKED` · `CRITERIA_WEIGHT_SUM` · `CRITERIA_INVALID` · `STAGE_REQUIRED` · `JOB_NOT_PUBLISHABLE` · `JOB_NOT_FOUND`
+`REQ_INVALID_TITLE` · `REQ_INVALID_HEADCOUNT` · `REQ_DEPARTMENT_REQUIRED` · `REQ_NOT_FOUND` · `REQ_NOT_PENDING` · `REQ_NOT_APPROVED` · `REQ_ALREADY_HAS_JOB` · `JOB_NOT_FOUND` · `JOB_INVALID_THRESHOLD` · `JOB_CONFIG_LOCKED` · `CRITERIA_WEIGHT_SUM` · `CRITERIA_INVALID` · `STAGE_REQUIRED` · `JOB_NOT_PUBLISHABLE` · `RBAC_SCOPE_DENIED`
 

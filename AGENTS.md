@@ -126,3 +126,4 @@ Mật khẩu chung cho mọi tài khoản mẫu: **`Password@123`**
 - **`CANDIDATE`:** `candidate@ats.enterprise.vn`
 
 > 📌 **Tài liệu chi tiết kèm Mẫu Prompt phân công cho Lab 1 & Lab 2:** Xem thêm tại `docs/AI_PARALLEL_SYNC_STANDARD.md`.
+

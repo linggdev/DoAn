@@ -57,6 +57,12 @@ describe('Spec 001 — Auth, Registration & 5-Role RBAC (S1.1–S1.6)', () => {
           departments.push(d);
           return d;
         }),
+        update: jest.fn(async ({ where, data }: any) => {
+          const found = departments.find((d) => d.id === where.id);
+          if (!found) throw new Error('Department not found');
+          Object.assign(found, data);
+          return found;
+        }),
       },
       $transaction: jest.fn(async (cb: any) => cb(prisma)),
     };
@@ -147,5 +153,14 @@ describe('Spec 001 — Auth, Registration & 5-Role RBAC (S1.1–S1.6)', () => {
     });
     expect(dept.name).toBe('Data & AI Platform');
     expect(dept.managerId).toBe(hm.id);
+
+    // T009b: Admin cập nhật vai trò người dùng (S1.6) & cập nhật trưởng phòng ban
+    const updatedUser = await service.updateUserRole(hm.id, Role.HR, dept.id);
+    expect(updatedUser.role).toBe(Role.HR);
+    const updatedDept = await service.updateDepartment(dept.id, {
+      name: 'Data & AI Core',
+      managerId: hm.id,
+    });
+    expect(updatedDept.name).toBe('Data & AI Core');
   });
 });

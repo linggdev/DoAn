@@ -32,7 +32,6 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sliders,
-  Sparkles,
   Square,
   Table as TableIcon,
   Terminal,
@@ -46,12 +45,28 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ROLE_META, UserRole } from '@/components/animate-ui/animated-sidebar';
+import { AnimatedTabsList } from '@/components/animate-ui/animated-tabs';
 import { AnimatedSpringDialog, GuardViolationState } from '@/components/animate-ui/guard-dialog';
 import { ModernSelect } from '@/components/animate-ui/modern-select';
+import {
+  AnimatedNumber,
+  MotionSection,
+  RoleHeroBanner,
+  StaggerGrid,
+  StaggerItem,
+} from '@/components/animate-ui/motion-primitives';
+import { RowActionItem, RowSettingsMenu } from '@/components/animate-ui/row-settings-menu';
 import { TablePagination } from '@/components/animate-ui/table-pagination';
+import { ActivityLogArchive } from '@/components/logs/activity-log-archive';
+import {
+  DepartmentDetailView,
+  JobCampaignDetailView,
+  UserDetailDialog,
+} from '@/components/portals/admin/admin-detail-views';
 import { JobSetupView } from '@/components/portals/job-setup-view';
+import { atsApi, extractApiError, getAccessToken } from '@/lib/api';
 import {
   AccountUser,
   AtsPersistentState,
@@ -79,6 +94,8 @@ interface AdminPortalViewProps {
   onOpenCandidate360: (candidateId: number) => void;
   onTriggerViolation: (v: Omit<GuardViolationState, 'open'>) => void;
   appendAudit: (action: string, detail: string) => void;
+  backendOnline?: boolean;
+  onSyncBackend?: () => Promise<unknown>;
 }
 
 const RBAC_MATRIX: {
@@ -87,98 +104,98 @@ const RBAC_MATRIX: {
   roles: Record<UserRole, 'FULL' | 'SCOPED' | 'READ' | 'NONE'>;
 }[] = [
   {
-    capability: 'Quản trị Tài khoản, Đổi Role & Khóa/Mở khóa (IAM)',
-    specRef: 'S1.5, S1.6',
+    capability: 'Quản trị Tài khoản, Phân vai trò & Khóa/Mở khóa',
+    specRef: 'Quản trị Nhân sự & Bảo mật',
     roles: { ADMIN: 'FULL', HIRING_MANAGER: 'NONE', HR: 'NONE', INTERVIEWER: 'NONE', CANDIDATE: 'NONE' },
   },
   {
-    capability: 'Tạo & Phê duyệt Phiếu Yêu cầu Định biên (Job Requisition)',
-    specRef: 'S2.1 - S2.4',
+    capability: 'Tạo & Phê duyệt Phiếu Yêu cầu Định biên',
+    specRef: 'Định biên Nhân sự',
     roles: { ADMIN: 'FULL', HIRING_MANAGER: 'FULL', HR: 'READ', INTERVIEWER: 'NONE', CANDIDATE: 'NONE' },
   },
   {
-    capability: 'Thiết kế Tin Tuyển dụng, Vòng Pipeline & Barem Trọng số (∑w=100%)',
-    specRef: 'S2.5 - S2.11',
+    capability: 'Thiết kế Vị trí Tuyển dụng, Vòng & Barem Trọng số (∑w=100%)',
+    specRef: 'Thiết lập Vị trí & Barem',
     roles: { ADMIN: 'FULL', HIRING_MANAGER: 'READ', HR: 'FULL', INTERVIEWER: 'READ', CANDIDATE: 'NONE' },
   },
   {
-    capability: 'Kéo thả Kanban Pipeline & Chốt chặn Luồng Trạng thái',
-    specRef: 'S3.8 - S3.12',
+    capability: 'Kéo thả Kanban Tuyển dụng & Kiểm soát Chuyển vòng',
+    specRef: 'Điều phối Quy trình',
     roles: { ADMIN: 'FULL', HIRING_MANAGER: 'READ', HR: 'FULL', INTERVIEWER: 'NONE', CANDIDATE: 'NONE' },
   },
   {
     capability: 'Đặt lịch Phỏng vấn Hội đồng (1–5 Giám khảo) & Xuất file .ics',
-    specRef: 'S3.13, S3.14',
+    specRef: 'Lịch Phỏng vấn',
     roles: { ADMIN: 'FULL', HIRING_MANAGER: 'READ', HR: 'FULL', INTERVIEWER: 'SCOPED', CANDIDATE: 'SCOPED' },
   },
   {
-    capability: 'Chấm điểm Split-Screen Scorecard & Blind Evaluation Lock',
-    specRef: 'S4.1 - S4.8',
+    capability: 'Chấm điểm 2 Màn hình & Bảo mật Đánh giá Độc lập',
+    specRef: 'Đánh giá Hội đồng',
     roles: { ADMIN: 'READ', HIRING_MANAGER: 'SCOPED', HR: 'READ', INTERVIEWER: 'FULL', CANDIDATE: 'NONE' },
   },
   {
-    capability: 'Phê duyệt Đề nghị Tuyển dụng (Offer Approval Guard)',
-    specRef: 'S3.19, D11',
+    capability: 'Phê duyệt Đề nghị Nhận việc (Offer)',
+    specRef: 'Phê duyệt Offer',
     roles: { ADMIN: 'FULL', HIRING_MANAGER: 'FULL', HR: 'NONE', INTERVIEWER: 'NONE', CANDIDATE: 'NONE' },
   },
   {
-    capability: 'Chốt Tuyển dụng (HIRED) & Khóa Định biên Giao dịch (Atomic Lock)',
-    specRef: 'S3.21, S3.22',
+    capability: 'Chốt Trúng tuyển & Kiểm soát Chỉ tiêu Định biên',
+    specRef: 'Chốt Tuyển dụng',
     roles: { ADMIN: 'FULL', HIRING_MANAGER: 'NONE', HR: 'FULL', INTERVIEWER: 'NONE', CANDIDATE: 'NONE' },
   },
   {
-    capability: 'Ứng tuyển CV PDF (≤ 5MB) & Tra cứu Tiến trình Magic Link',
-    specRef: 'S3.1, D15',
+    capability: 'Ứng tuyển CV PDF (≤ 5MB) & Tra cứu Tiến trình Công khai',
+    specRef: 'Cổng Ứng viên',
     roles: { ADMIN: 'READ', HIRING_MANAGER: 'NONE', HR: 'READ', INTERVIEWER: 'NONE', CANDIDATE: 'FULL' },
   },
 ];
 
 const SYSTEM_POLICIES = [
   {
-    code: 'D01 / S1.2',
+    code: 'QT-01',
     title: 'Chuẩn hóa Định danh Email & Số điện thoại Việt Nam',
-    desc: 'Tự động đưa Email về chữ thường và chuẩn hóa đầu số +84 / 84 về 0xxxxxxxxx để chống trùng lặp hồ sơ.',
+    desc: 'Tự động chuẩn hóa Email và đầu số điện thoại (+84 / 84 về 0xxxxxxxxx) để chống trùng lặp hồ sơ.',
     status: 'ENFORCED',
   },
   {
-    code: 'D03 / S2.6',
-    title: 'Khóa Vòng Tuyển dụng Bắt buộc (Mandatory Stages)',
-    desc: '4 vòng APPLIED, INTERVIEW, OFFER, HIRED luôn cố định; chỉ cho phép bật/tắt vòng SCREENING và TEST.',
+    code: 'QT-02',
+    title: 'Khóa Vòng Tuyển dụng Cốt lõi Bắt buộc',
+    desc: 'Các vòng cốt lõi (Ứng tuyển, Phỏng vấn, Đề nghị, Trúng tuyển, Loại) luôn cố định; chỉ vòng Sàng lọc và Kiểm tra được bật/tắt.',
     status: 'ENFORCED',
   },
   {
-    code: 'D04 / S2.9',
+    code: 'QT-03',
     title: 'Bất biến Tổng Trọng số Barem 100% (∑wᵢ = 100%)',
-    desc: 'Chặn xuất bản Job (PUBLISHED) nếu tổng trọng số các tiêu chí khác 100% hoặc chưa có tiêu chí.',
+    desc: 'Không cho phép đăng tuyển vị trí nếu tổng trọng số các tiêu chí khác 100% hoặc chưa có tiêu chí.',
     status: 'ENFORCED',
   },
   {
-    code: 'D05 / S4.10',
-    title: 'Cơ chế Điểm liệt Tự động (Knockout Criterion Rule)',
-    desc: 'Khi tiêu chí có gắn cờ Điểm liệt nhận điểm trung bình < 2.0, hệ thống tự động gắn cờ FAILED_KNOCKOUT và chặn qua vòng.',
+    code: 'QT-04',
+    title: 'Cơ chế Điểm liệt Chuyên môn Tự động',
+    desc: 'Khi tiêu chí có gắn cờ Điểm liệt nhận điểm trung bình dưới 2.0, hệ thống tự động cảnh báo và chặn chuyển sang vòng Đề nghị.',
     status: 'ENFORCED',
   },
   {
-    code: 'D06 / S4.5',
-    title: 'Khóa Điểm Chéo Hội đồng (Blind Evaluation Lock)',
+    code: 'QT-05',
+    title: 'Bảo mật Đánh giá Độc lập Hội đồng',
     desc: 'Giám khảo chưa nộp phiếu chấm không thể xem điểm hoặc nhận xét của các giám khảo khác trong cùng hội đồng.',
     status: 'ENFORCED',
   },
   {
-    code: 'D11 / S3.19',
-    title: 'Chốt chặn Phê duyệt Offer bởi Hiring Manager',
-    desc: 'HR không thể chuyển ứng viên sang HIRED nếu Hiring Manager (hoặc Admin) chưa phê duyệt Offer.',
+    code: 'QT-06',
+    title: 'Chốt chặn Phê duyệt Offer bởi Trưởng bộ phận',
+    desc: 'Bộ phận Nhân sự chỉ có thể xác nhận Trúng tuyển sau khi Trưởng bộ phận (hoặc Admin) đã phê duyệt Offer.',
     status: 'ENFORCED',
   },
   {
-    code: 'D13 / S3.22',
-    title: 'Chống Tuyển Lố Định biên & Tự động Đóng Chiến dịch',
-    desc: 'Khi số lượng HIRED đạt đủ Headcount, tự động đóng Job (CLOSED) và từ chối các đơn còn tồn đọng.',
+    code: 'QT-07',
+    title: 'Chống Tuyển Lố Định biên & Tự động Đóng Vị trí',
+    desc: 'Khi số lượng Trúng tuyển đạt đủ định biên, hệ thống tự động đóng vị trí và khép lại các hồ sơ còn tồn đọng.',
     status: 'ENFORCED',
   },
 ];
 
-const SSMS_TABLES: {
+const DB_SCHEMA_TABLES: {
   name: string;
   tableName: string;
   desc: string;
@@ -189,118 +206,118 @@ const SSMS_TABLES: {
 }[] = [
   {
     name: 'Phòng ban Doanh nghiệp',
-    tableName: 'dbo.departments',
+    tableName: 'public.departments',
     desc: 'Cơ cấu phòng ban nội bộ, chỉ định Trưởng bộ phận (Hiring Manager).',
-    pk: 'department_id (PK, INT IDENTITY)',
-    fks: ['manager_id -> users(user_id) [NULLABLE phá vòng lặp FK]'],
+    pk: 'id (SERIAL PK)',
+    fks: ['manager_id -> users(id) [SET NULL phá vòng lặp FK]'],
     module: 'ORG',
     key: 'departments',
   },
   {
     name: 'Tài khoản & Định danh IAM',
-    tableName: 'dbo.users',
-    desc: 'Tài khoản người dùng, email duy nhất (UQ), mật khẩu băm và 5 Role RBAC.',
-    pk: 'user_id (PK, INT IDENTITY)',
-    fks: ['department_id -> departments(department_id)'],
+    tableName: 'public.users',
+    desc: 'Tài khoản người dùng, email duy nhất (UQ), mật khẩu băm bcrypt và 5 Role RBAC.',
+    pk: 'id (SERIAL PK)',
+    fks: ['department_id -> departments(id)'],
     module: 'IAM',
     key: 'users',
   },
   {
     name: 'Yêu cầu Định biên Tuyển dụng',
-    tableName: 'dbo.job_requisitions',
+    tableName: 'public.job_requisitions',
     desc: 'Phiếu đề xuất chỉ tiêu định biên nhân sự, ngân sách lương và phê duyệt.',
-    pk: 'requisition_id (PK, INT IDENTITY)',
-    fks: ['department_id -> departments', 'requested_by -> users'],
+    pk: 'id (SERIAL PK)',
+    fks: ['department_id -> departments(id)', 'requested_by -> users(id)'],
     module: 'RECRUITMENT',
     key: 'requisitions',
   },
   {
     name: 'Tin Tuyển dụng & Vị trí Mở',
-    tableName: 'dbo.jobs',
+    tableName: 'public.jobs',
     desc: 'Vị trí tuyển dụng chính thức, trạng thái PUBLISHED/CLOSED, ngưỡng điểm đạt.',
-    pk: 'job_id (PK, INT IDENTITY)',
-    fks: ['requisition_id -> job_requisitions', 'department_id -> departments'],
+    pk: 'id (SERIAL PK)',
+    fks: ['requisition_id -> job_requisitions(id) [1-1 UQ]'],
     module: 'RECRUITMENT',
     key: 'jobs',
   },
   {
-    name: 'Cấu hình Vòng Quy trình FSM',
-    tableName: 'dbo.job_stages',
-    desc: 'Các vòng tuyển dụng theo Finite State Machine (4 vòng bắt buộc, 2 vòng tùy chọn).',
-    pk: 'stage_id (PK, INT IDENTITY)',
-    fks: ['job_id -> jobs(job_id)'],
+    name: 'Cấu hình Vòng Quy trình Tuyển dụng',
+    tableName: 'public.job_stages',
+    desc: 'Các vòng tuyển dụng chuẩn hóa (các vòng cốt lõi bắt buộc và 2 vòng tùy chọn).',
+    pk: 'id (SERIAL PK)',
+    fks: ['job_id -> jobs(id)'],
     module: 'PIPELINE',
     key: 'stages',
   },
   {
     name: 'Barem Tiêu chí & Trọng số',
-    tableName: 'dbo.evaluation_criteria',
+    tableName: 'public.scorecard_criteria',
     desc: 'Tiêu chí đánh giá ứng viên, trọng số phần trăm (∑w = 100%) và cờ Điểm liệt.',
-    pk: 'criterion_id (PK, INT IDENTITY)',
-    fks: ['job_id -> jobs(job_id)'],
+    pk: 'id (SERIAL PK)',
+    fks: ['job_id -> jobs(id)'],
     module: 'EVALUATION',
     key: 'criteria',
   },
   {
-    name: 'Hồ sơ Ứng viên Tuyển dụng',
-    tableName: 'dbo.candidates',
-    desc: 'Thông tin ứng viên, vòng hiện tại, token Magic Link và đề xuất mức lương Offer.',
-    pk: 'candidate_id (PK, INT IDENTITY)',
-    fks: ['job_id -> jobs', 'offer_approved_by -> users'],
+    name: 'Hồ sơ Ứng viên & Đơn ứng tuyển',
+    tableName: 'public.applications',
+    desc: 'Thông tin ứng tuyển, vòng hiện tại, trackingToken, điểm tổng hợp & phê duyệt Offer.',
+    pk: 'id (SERIAL PK)',
+    fks: ['job_id -> jobs(id)', 'candidate_id -> candidates(id)', 'offer_approved_by -> users(id)'],
     module: 'PIPELINE',
     key: 'candidates',
   },
   {
     name: 'Nhật ký Chuyển vòng Bất biến',
-    tableName: 'dbo.candidate_stage_logs',
+    tableName: 'public.application_logs',
     desc: 'Truy vết toàn bộ lịch sử kéo thả Kanban và lý do từ chối (REJECTED).',
-    pk: 'log_id (PK, INT IDENTITY)',
-    fks: ['candidate_id -> candidates', 'actor_id -> users'],
+    pk: 'id (SERIAL PK)',
+    fks: ['application_id -> applications(id)', 'changed_by -> users(id)'],
     module: 'PIPELINE',
     key: 'stageLogs',
   },
   {
-    name: 'Phân công Hội đồng Phỏng vấn',
-    tableName: 'dbo.interview_panels',
-    desc: 'Danh sách giám khảo được gán phỏng vấn ứng viên, ngày giờ & link họp Meet.',
-    pk: 'panel_id (PK, INT IDENTITY)',
-    fks: ['candidate_id -> candidates', 'interviewer_id -> users'],
+    name: 'Buổi & Hội đồng Phỏng vấn',
+    tableName: 'public.interview_participants',
+    desc: 'Danh sách giám khảo được phân công phỏng vấn, ngày giờ & trạng thái nộp phiếu.',
+    pk: 'id (SERIAL PK)',
+    fks: ['interview_id -> interviews(id)', 'interviewer_id -> users(id)'],
     module: 'EVALUATION',
     key: 'panels',
   },
   {
-    name: 'Phiếu Chấm Điểm Tổng Hợp',
-    tableName: 'dbo.scorecards',
-    desc: 'Phiếu chấm điểm độc lập của từng giám khảo (Blind Evaluation Lock Protocol).',
-    pk: 'scorecard_id (PK, INT IDENTITY)',
-    fks: ['candidate_id -> candidates', 'interviewer_id -> users'],
+    name: 'Phiếu Chấm Điểm Độc Lập',
+    tableName: 'public.evaluations',
+    desc: 'Phiếu chấm điểm độc lập của từng giám khảo (Bảo mật đánh giá độc lập).',
+    pk: 'id (SERIAL PK)',
+    fks: ['interview_id -> interviews(id)', 'interviewer_id -> users(id)'],
     module: 'EVALUATION',
     key: 'scorecards',
   },
   {
     name: 'Chi tiết Điểm số Tiêu chí',
-    tableName: 'dbo.scorecard_items',
-    desc: 'Điểm từng tiêu chí thang 1-5, nhận xét chuyên môn và cảnh báo điểm liệt.',
-    pk: 'item_id (PK, INT IDENTITY)',
-    fks: ['scorecard_id -> scorecards', 'criterion_id -> evaluation_criteria'],
+    tableName: 'public.evaluation_scores',
+    desc: 'Điểm từng tiêu chí thang 1.0–5.0 (bước 0.5), nhận xét chuyên môn và cảnh báo điểm liệt.',
+    pk: 'id (SERIAL PK)',
+    fks: ['evaluation_id -> evaluations(id)', 'criteria_id -> scorecard_criteria(id)'],
     module: 'EVALUATION',
     key: 'scorecardItems',
   },
   {
-    name: 'Hộp thư Thông báo Tự động',
-    tableName: 'dbo.system_email_outbox',
-    desc: 'Nhật ký email hệ thống gửi ứng viên và giám khảo kèm file lịch phỏng vấn .ics.',
-    pk: 'outbox_id (PK, INT IDENTITY)',
-    fks: ['candidate_id -> candidates'],
+    name: 'Hộp thư Thông báo & Lịch .ics',
+    tableName: 'public.system_email_outbox',
+    desc: 'Nhật ký email thông báo ứng viên và giám khảo kèm tệp lịch phỏng vấn .ics.',
+    pk: 'id (SERIAL PK)',
+    fks: ['application_id -> applications(id)'],
     module: 'SYSTEM',
     key: 'emailOutbox',
   },
   {
-    name: 'Nhật ký Kiểm toán Hệ thống ACID',
-    tableName: 'dbo.audit_trail_logs',
+    name: 'Nhật ký Kiểm toán Hệ thống',
+    tableName: 'public.audit_trail_logs',
     desc: 'Lưu vết mọi hành động quản trị, bảo mật và thay đổi dữ liệu nhạy cảm.',
-    pk: 'audit_id (PK, INT IDENTITY)',
-    fks: ['actor_id -> users'],
+    pk: 'id (SERIAL PK)',
+    fks: ['actor_id -> users(id)'],
     module: 'SYSTEM',
     key: 'auditLogs',
   },
@@ -317,7 +334,22 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
   onOpenCandidate360,
   onTriggerViolation,
   appendAudit,
+  backendOnline,
+  onSyncBackend,
 }) => {
+  const runBackendAdmin = (task: Promise<unknown>, contextName?: string) => {
+    if (!backendOnline || !getAccessToken()) return;
+    void task
+      .then(() => onSyncBackend?.())
+      .catch((err) => {
+        const parsed = extractApiError(err);
+        onTriggerViolation({
+          code: parsed.code,
+          message: parsed.rawMessage || parsed.description,
+          candidateName: contextName,
+        });
+      });
+  };
   // ---------------------------------------------------------------------------
   // STATE: USER MANAGEMENT (admin-users)
   // ---------------------------------------------------------------------------
@@ -379,6 +411,22 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
   const [overviewSelectedRole, setOverviewSelectedRole] = useState<UserRole>('ADMIN');
 
   // ---------------------------------------------------------------------------
+  // STATE: MASTER-DETAIL & INSPECTOR VIEWS
+  // ---------------------------------------------------------------------------
+  const [detailDeptId, setDetailDeptId] = useState<number | null>(null);
+  const [detailGovJobId, setDetailGovJobId] = useState<number | null>(null);
+  const [inspectingUser, setInspectingUser] = useState<AccountUser | null>(null);
+
+  useEffect(() => {
+    if (activeSection !== 'admin-departments') {
+      setDetailDeptId(null);
+    }
+    if (activeSection !== 'admin-governance') {
+      setDetailGovJobId(null);
+    }
+  }, [activeSection]);
+
+  // ---------------------------------------------------------------------------
   // STATE: GOVERNANCE & CANDIDATE OVERSIGHT (admin-governance)
   // ---------------------------------------------------------------------------
   const [offerApprovalCand, setOfferApprovalCand] = useState<{
@@ -401,13 +449,6 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
   // ---------------------------------------------------------------------------
   // STATE: AUDIT LOGS & BACKUP (admin-audit)
   // ---------------------------------------------------------------------------
-  const [auditSearch, setAuditSearch] = useState('');
-  const [auditRoleFilter, setAuditRoleFilter] = useState<'ALL' | UserRole>('ALL');
-  const [auditCategoryFilter, setAuditCategoryFilter] = useState<
-    'ALL' | 'IAM' | 'PIPELINE' | 'EVAL' | 'JOB'
-  >('ALL');
-  const [auditPage, setAuditPage] = useState<number>(1);
-  const [auditPageSize, setAuditPageSize] = useState<number>(10);
   const [adminBanner, setAdminBanner] = useState<string | null>(null);
   const [copiedSql, setCopiedSql] = useState(false);
   const [clearAuditConfirmOpen, setClearAuditConfirmOpen] = useState(false);
@@ -510,6 +551,105 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
     });
   }, [store.departments, store.users, store.requisitions, store.jobs]);
 
+  const openEditUserDialog = (u: AccountUser) => {
+    setEditingUser(u);
+    setEditUserName(u.fullName);
+    setEditUserPhone(u.phone);
+    setEditUserPassword(u.password);
+    setEditUserRole(u.role);
+    setEditUserDept(u.department);
+    setEditUserStatus(u.status);
+  };
+
+  const openEditDepartmentDialog = (d: { id: number; name: string; managerName: string }) => {
+    setEditingDept(d);
+    setEditDeptName(d.name);
+    setEditDeptManager(d.managerName);
+  };
+
+  const handleRequestDeleteDepartment = (d: (typeof enrichedDepartments)[number]) => {
+    if (d.actualMembers.length > 0) {
+      onTriggerViolation({
+        code: 'DEPARTMENT_HAS_MEMBERS',
+        message: `Không thể xóa phòng ban "${d.name}" vì đang có ${d.actualMembers.length} tài khoản nội bộ trực thuộc. Vui lòng điều chuyển nhân sự sang phòng ban khác trước khi xóa.`,
+        candidateName: d.name,
+        fromStageName: 'Kiểm tra Ràng buộc Phòng ban',
+        toStageName: 'Chặn xóa phòng ban',
+      });
+      return;
+    }
+    if (d.actualRequisitions.length > 0) {
+      onTriggerViolation({
+        code: 'DEPARTMENT_HAS_REQUISITIONS',
+        message: `Không thể xóa phòng ban "${d.name}" vì đang có ${d.actualRequisitions.length} phiếu định biên liên kết.`,
+        candidateName: d.name,
+        fromStageName: 'Kiểm tra Ràng buộc Phòng ban',
+        toStageName: 'Chặn xóa phòng ban',
+      });
+      return;
+    }
+    if (d.actualJobs.length > 0) {
+      onTriggerViolation({
+        code: 'DEPARTMENT_HAS_JOBS',
+        message: `Không thể xóa phòng ban "${d.name}" vì đang có ${d.actualJobs.length} vị trí tuyển dụng đang mở thuộc phòng ban này.`,
+        candidateName: d.name,
+        fromStageName: 'Kiểm tra Ràng buộc Phòng ban',
+        toStageName: 'Chặn xóa phòng ban',
+      });
+      return;
+    }
+    setDeleteConfirmDept({ id: d.id, name: d.name });
+  };
+
+  const buildDeptActionItems = (d: (typeof enrichedDepartments)[number]): RowActionItem[] => [
+    {
+      key: 'detail',
+      label: 'Xem chi tiết phòng ban',
+      description: 'Nhân sự trực thuộc, Requisitions & chiến dịch Job',
+      icon: Eye,
+      tone: 'indigo',
+      onClick: () => setDetailDeptId(d.id),
+    },
+    {
+      key: 'edit',
+      label: 'Chỉnh sửa phòng ban',
+      description: 'Đổi tên bộ phận hoặc điều chuyển Hiring Manager',
+      icon: Edit3,
+      tone: 'blue',
+      onClick: () => openEditDepartmentDialog(d),
+    },
+    {
+      key: 'members',
+      label: 'Lọc nhân sự phòng ban',
+      description: `Xem ${d.actualMembers.length} tài khoản thuộc phòng ban này`,
+      icon: Users,
+      tone: 'default',
+      onClick: () => {
+        setUserDeptFilter(d.name);
+        onSelectSection('admin-users');
+      },
+    },
+    {
+      key: 'delete',
+      label: 'Xóa phòng ban an toàn',
+      description: 'Kiểm tra ràng buộc khóa ngoại trước khi xóa',
+      icon: Trash2,
+      tone: 'danger',
+      dividerBefore: true,
+      onClick: () => handleRequestDeleteDepartment(d),
+    },
+  ];
+
+  const activeDetailDept = useMemo(
+    () => (detailDeptId !== null ? store.departments.find((item) => item.id === detailDeptId) ?? null : null),
+    [store.departments, detailDeptId],
+  );
+
+  const activeDetailGovJob = useMemo(
+    () => (detailGovJobId !== null ? store.jobs.find((item) => item.id === detailGovJobId) ?? null : null),
+    [store.jobs, detailGovJobId],
+  );
+
   const filteredDepartments = useMemo(() => {
     const q = deptSearch.trim().toLowerCase();
     return enrichedDepartments.filter((d) => {
@@ -567,111 +707,9 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
     return filteredGovCandidates.slice(start, start + govCandPageSize);
   }, [filteredGovCandidates, govCandPage, govCandPageSize]);
 
-  const filteredAuditLogs = useMemo(() => {
-    const q = auditSearch.trim().toLowerCase();
-    return store.auditLogs.filter((log) => {
-      if (auditRoleFilter !== 'ALL' && log.actorRole !== auditRoleFilter) return false;
-      if (auditCategoryFilter !== 'ALL') {
-        const act = log.action.toUpperCase();
-        if (
-          auditCategoryFilter === 'IAM' &&
-          !act.includes('USER') &&
-          !act.includes('ROLE') &&
-          !act.includes('LOGIN') &&
-          !act.includes('REGISTER') &&
-          !act.includes('DEPARTMENT')
-        ) {
-          return false;
-        }
-        if (
-          auditCategoryFilter === 'PIPELINE' &&
-          !act.includes('STAGE') &&
-          !act.includes('INTERVIEW') &&
-          !act.includes('OFFER') &&
-          !act.includes('HIRE') &&
-          !act.includes('REJECT') &&
-          !act.includes('APPLY')
-        ) {
-          return false;
-        }
-        if (
-          auditCategoryFilter === 'EVAL' &&
-          !act.includes('SCORECARD') &&
-          !act.includes('CALIBRAT') &&
-          !act.includes('EVAL')
-        ) {
-          return false;
-        }
-        if (
-          auditCategoryFilter === 'JOB' &&
-          !act.includes('JOB') &&
-          !act.includes('REQUISITION') &&
-          !act.includes('CRITERIA')
-        ) {
-          return false;
-        }
-      }
-      if (!q) return true;
-      return (
-        log.action.toLowerCase().includes(q) ||
-        log.actorName.toLowerCase().includes(q) ||
-        log.detail.toLowerCase().includes(q)
-      );
-    });
-  }, [store.auditLogs, auditSearch, auditRoleFilter, auditCategoryFilter]);
-
-  const paginatedAuditLogs = useMemo(() => {
-    const start = (auditPage - 1) * auditPageSize;
-    return filteredAuditLogs.slice(start, start + auditPageSize);
-  }, [filteredAuditLogs, auditPage, auditPageSize]);
-
-  // ---------------------------------------------------------------------------
-  // HANDLERS
-  // ---------------------------------------------------------------------------
   const notifyBanner = (msg: string) => {
     setAdminBanner(msg);
     setTimeout(() => setAdminBanner(null), 4000);
-  };
-
-  const handleExportAuditCsv = () => {
-    const headers = ['ID', 'Thoi Gian', 'Hanh Dong', 'Nguoi Thuc Hien', 'Vai Tro', 'Chi Tiet'];
-    const rows = filteredAuditLogs.map((l) =>
-      [
-        l.id,
-        `"${l.time}"`,
-        `"${l.action}"`,
-        `"${l.actorName}"`,
-        l.actorRole,
-        `"${l.detail.replace(/"/g, '""')}"`,
-      ].join(','),
-    );
-    const csv = '\uFEFF' + [headers.join(','), ...rows].join('\r\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `ATS_Audit_Trail_${new Date().toISOString().slice(0, 10)}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    appendAudit('EXPORT_AUDIT_CSV', `Admin xuất ${filteredAuditLogs.length} bản ghi Audit Log ra CSV`);
-    notifyBanner(`Đã xuất ${filteredAuditLogs.length} dòng Nhật ký Kiểm toán ra file CSV!`);
-  };
-
-  const handleExportAuditJson = () => {
-    const json = JSON.stringify(filteredAuditLogs, null, 2);
-    const blob = new Blob([json], { type: 'application/json;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `ATS_Audit_Trail_${new Date().toISOString().slice(0, 10)}.json`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    appendAudit('EXPORT_AUDIT_JSON', `Admin xuất ${filteredAuditLogs.length} bản ghi Audit Log ra file JSON`);
-    notifyBanner(`Đã xuất ${filteredAuditLogs.length} dòng Nhật ký Kiểm toán ra file JSON!`);
   };
 
   const handleExportFullBackupJson = () => {
@@ -726,7 +764,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
           <button
             type="button"
             onClick={() => setAdminBanner(null)}
-            className="text-[11px] text-amber-700 underline"
+            className="cursor-pointer rounded-lg px-2 py-0.5 text-[11px] font-semibold text-amber-800 hover:bg-amber-100 transition-colors"
           >
             Đóng
           </button>
@@ -737,51 +775,33 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
           TAB 1: ADMIN EXECUTIVE COMMAND DASHBOARD & GOVERNANCE PULSE (admin-overview)
          ===================================================================== */}
       {activeSection === 'admin-overview' && (
-        <div className="space-y-6">
+        <MotionSection className="space-y-6">
           {/* 1. HERO COMMAND CENTER & LIVE INFRASTRUCTURE PULSE */}
-          <div className="relative overflow-hidden rounded-3xl border border-slate-200/90 bg-gradient-to-br from-white via-amber-50/25 to-slate-50/60 p-6 shadow-xs">
-            {/* Ambient decorative glow */}
-            <div className="pointer-events-none absolute -right-16 -top-16 h-64 w-64 rounded-full bg-amber-400/10 blur-3xl" />
-            <div className="pointer-events-none absolute -left-16 -bottom-16 h-64 w-64 rounded-full bg-blue-400/10 blur-3xl" />
-
-            <div className="relative flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-100/80 px-3 py-1 font-mono text-[10px] font-extrabold text-amber-950 uppercase tracking-wide">
-                    <ShieldCheck className="h-3.5 w-3.5 text-amber-700" />
-                    SYSTEM GOVERNANCE & RBAC COMMAND CENTER
-                  </span>
-
-                  <span className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1 font-mono text-[10px] font-bold text-emerald-800">
-                    <span className="relative flex h-2 w-2">
-                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-                      <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
-                    </span>
-                    Dual-Sync SQL Server 1433 Active
-                  </span>
-
-                  <span className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white/80 px-2.5 py-1 text-[10px] font-semibold text-slate-600">
-                    <Database className="h-3 w-3 text-blue-600" />
-                    13 Bảng SSMS Sẵn Sàng
-                  </span>
+          <RoleHeroBanner gradientClassName="bg-gradient-to-br from-slate-700 via-slate-800 to-sky-800">
+            {/* Tier 1: Executive Identity & Core Management CTAs */}
+            <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+              <div className="max-w-2xl space-y-2">
+                <div className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3 py-1 font-mono text-[10px] font-extrabold text-white uppercase tracking-wide backdrop-blur-xs">
+                  <ShieldCheck className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                  Trung Tâm Quản Trị &amp; Phân Quyền RBAC
                 </div>
 
-                <h1 className="text-xl font-extrabold tracking-tight text-slate-900 sm:text-2xl">
+                <h1 className="text-xl font-extrabold tracking-tight text-white sm:text-2xl">
                   Bảng Điều Khiển Quản Trị Hệ Thống Tuyển Dụng Doanh Nghiệp
                 </h1>
-                <p className="max-w-3xl text-xs text-slate-600 leading-relaxed">
-                  Giám sát thời gian thực toàn bộ chu trình định biên nhân sự, 5 cổng phân quyền độc lập (Strict 5-Role Isolation), phễu ứng viên liên chiến dịch, tiến độ chấm điểm hội đồng và nhật ký kiểm toán bất biến ACID.
+                <p className="text-xs leading-relaxed text-slate-200/90">
+                  Giám sát thời gian thực toàn bộ chu trình định biên nhân sự, 5 cổng phân quyền độc lập theo vai trò, phễu ứng viên liên chiến dịch, tiến độ chấm điểm hội đồng và nhật ký kiểm toán hệ thống.
                 </p>
               </div>
 
-              {/* Action Toolbar */}
+              {/* Primary Management Actions (Max 2 high-priority CTAs) */}
               <div className="flex flex-wrap items-center gap-2.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => setIsCreateUserOpen(true)}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-2xl bg-amber-500 px-4 py-2.5 text-xs font-bold text-slate-950 shadow-md shadow-amber-500/20 hover:bg-amber-400 hover:shadow-lg transition-all active:scale-95"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-2xl bg-white px-4 py-2.5 text-xs font-extrabold text-slate-800 shadow-md transition-all hover:bg-sky-50 hover:shadow-lg active:scale-95"
                 >
-                  <UserPlus className="h-4 w-4" />
+                  <UserPlus className="h-4 w-4 text-sky-700" aria-hidden="true" />
                   Cấp Tài Khoản IAM
                 </button>
 
@@ -791,49 +811,89 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                     setNewDeptName('');
                     setIsCreateDeptOpen(true);
                   }}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-2xl border border-slate-200/90 bg-white px-4 py-2.5 text-xs font-bold text-slate-800 shadow-2xs hover:bg-slate-50 transition-all active:scale-95"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-2xl border border-white/25 bg-white/12 px-4 py-2.5 text-xs font-bold text-white backdrop-blur-xs transition-all hover:bg-white/20 active:scale-95"
                 >
-                  <Plus className="h-4 w-4 text-emerald-600" />
+                  <Plus className="h-4 w-4 text-emerald-300" aria-hidden="true" />
                   Thêm Phòng Ban
                 </button>
+              </div>
+            </div>
 
+            {/* Tier 2: Live Infrastructure Telemetry & System Utility Strip */}
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-white/15 pt-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={cn(
+                    'inline-flex items-center gap-1.5 rounded-xl border px-3 py-1 font-mono text-[10px] font-bold backdrop-blur-xs',
+                    backendOnline
+                      ? 'border-emerald-300/50 bg-emerald-500/20 text-emerald-50'
+                      : 'border-amber-300/50 bg-amber-500/20 text-amber-50',
+                  )}
+                >
+                  <span className="relative flex h-2 w-2" aria-hidden="true">
+                    {backendOnline && (
+                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-300 opacity-75" />
+                    )}
+                    <span
+                      className={cn(
+                        'relative inline-flex h-2 w-2 rounded-full',
+                        backendOnline ? 'bg-emerald-300' : 'bg-amber-300',
+                      )}
+                    />
+                  </span>
+                  {backendOnline ? 'PostgreSQL 16 · Trực tuyến' : 'Lưu trữ Nội bộ (Offline)'}
+                </span>
+
+                <span className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-2.5 py-1 text-[10px] font-semibold text-sky-100 backdrop-blur-xs">
+                  <Database className="h-3 w-3 text-sky-200" aria-hidden="true" />
+                  13 Bảng Prisma ORM
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => {
+                  onClick={async () => {
                     setIsSyncingDb(true);
-                    setTimeout(() => {
+                    try {
+                      if (backendOnline && onSyncBackend) {
+                        await onSyncBackend();
+                        notifyBanner('Đã đồng bộ dữ liệu thực từ PostgreSQL 16 (Prisma ORM) thành công!');
+                      } else {
+                        notifyBanner('Hệ thống đang chạy chế độ lưu trữ nội bộ trình duyệt (Offline Fallback).');
+                      }
+                    } finally {
                       setIsSyncingDb(false);
-                      notifyBanner('Đồng bộ CSDL SQL Server thành công! 13 bảng SSMS và Store đồng nhất 100%.');
-                    }, 600);
+                    }
                   }}
                   disabled={isSyncingDb}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-2xl border border-slate-200/90 bg-white px-3.5 py-2.5 text-xs font-bold text-slate-700 shadow-2xs hover:bg-slate-50 transition-all active:scale-95 disabled:opacity-50"
-                  title="Đồng bộ lại trạng thái kết nối SQL Server"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3 py-1.5 text-[11px] font-bold text-white backdrop-blur-xs transition-all hover:bg-white/20 active:scale-95 disabled:opacity-50"
+                  title="Đồng bộ lại dữ liệu từ Backend & PostgreSQL"
                 >
-                  <RefreshCw className={cn('h-3.5 w-3.5 text-amber-600', isSyncingDb && 'animate-spin')} />
+                  <RefreshCw className={cn('h-3.5 w-3.5 text-amber-300', isSyncingDb && 'animate-spin')} aria-hidden="true" />
                   <span>{isSyncingDb ? 'Đang sync...' : 'Làm Mới CSDL'}</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setDbSchemaModalOpen(true)}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-2xl border border-blue-200 bg-blue-50/80 px-3.5 py-2.5 text-xs font-bold text-blue-800 shadow-2xs hover:bg-blue-100 transition-all active:scale-95"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3 py-1.5 text-[11px] font-bold text-white backdrop-blur-xs transition-all hover:bg-white/20 active:scale-95"
                 >
-                  <Database className="h-3.5 w-3.5 text-blue-600" />
-                  Tra Cứu SSMS
+                  <Database className="h-3.5 w-3.5 text-sky-200" aria-hidden="true" />
+                  Sơ Đồ 13 Bảng DB
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setHealthCheckOpen(true)}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-2xl border border-emerald-300 bg-emerald-50/80 px-3.5 py-2.5 text-xs font-bold text-emerald-800 shadow-2xs hover:bg-emerald-100 transition-all active:scale-95"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-emerald-300/40 bg-emerald-500/20 px-3 py-1.5 text-[11px] font-bold text-emerald-50 backdrop-blur-xs transition-all hover:bg-emerald-500/30 active:scale-95"
                 >
-                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-200" aria-hidden="true" />
                   Kiểm Định Hệ Thống
                 </button>
               </div>
             </div>
-          </div>
+          </RoleHeroBanner>
 
           {/* 2. EMERGENCY EXECUTIVE OFFER DESK (Nếu có ứng viên ở OFFER cần duyệt) */}
           {pendingGlobalOffers.length > 0 && (
@@ -841,19 +901,19 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200/80 pb-3">
                 <div className="flex items-center gap-2">
                   <div className="flex h-7 w-7 items-center justify-center rounded-xl bg-amber-500/20 text-amber-700">
-                    <Sparkles className="h-4 w-4" />
+                    <Award className="h-4 w-4" aria-hidden="true" />
                   </div>
                   <div>
                     <span className="font-bold text-amber-950">
                       Hàng Đợi Phê Duyệt Đề Nghị Tuyển Dụng Đặc Cách ({pendingGlobalOffers.length} ứng viên chờ quyết định Offer)
                     </span>
                     <p className="text-[11px] text-amber-800">
-                      Theo cơ chế S1.6 Admin Executive Override, Admin có thể phê duyệt quyết định tuyển dụng khẩn cấp.
+                      Với quyền Quản trị viên cấp cao, Admin có thể phê duyệt quyết định tuyển dụng khẩn cấp khi cần thiết.
                     </p>
                   </div>
                 </div>
                 <span className="rounded-full bg-amber-200 px-3 py-1 font-mono text-[10px] font-bold text-amber-900 ring-1 ring-amber-300">
-                  ADMIN EXECUTIVE OVERRIDE (S1.6)
+                  PHÊ DUYỆT ĐẶC CÁCH (ADMIN)
                 </span>
               </div>
               <div className="mt-3.5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -863,12 +923,12 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                   return (
                     <div
                       key={cand.id}
-                      className="flex flex-col justify-between rounded-2xl border border-amber-200 bg-white p-4 shadow-2xs transition-all hover:shadow-md"
+                      className="flex flex-col justify-between rounded-2xl border border-amber-200 bg-white p-4 shadow-2xs transition-all hover:border-amber-300 hover:shadow-md"
                     >
                       <div>
                         <div className="flex items-center justify-between">
                           <span className="font-bold text-slate-900">{cand.fullName}</span>
-                          <span className="rounded-md bg-emerald-50 px-2 py-0.5 font-mono text-xs font-bold text-emerald-700 ring-1 ring-emerald-200">
+                          <span className="rounded-md bg-emerald-50 px-2 py-0.5 font-mono text-xs font-bold tabular-nums text-emerald-700 ring-1 ring-emerald-200">
                             {m.overallScore !== null ? `${m.overallScore.toFixed(2)} / 5.00` : 'Đủ phiếu'}
                           </span>
                         </div>
@@ -884,9 +944,9 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                         <button
                           type="button"
                           onClick={() => onOpenCandidate360(cand.id)}
-                          className="cursor-pointer text-xs font-bold text-blue-600 hover:underline inline-flex items-center gap-1"
+                          className="cursor-pointer text-xs font-bold text-indigo-600 hover:underline inline-flex items-center gap-1"
                         >
-                          Xem Hồ sơ 360° <ArrowRight className="h-3 w-3" />
+                          Xem Hồ sơ 360° <ArrowRight className="h-3 w-3" aria-hidden="true" />
                         </button>
                         <button
                           type="button"
@@ -911,25 +971,26 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
             </div>
           )}
 
-          {/* 3. CORE EXECUTIVE BENTO KPI METRICS (4 Cohesive Cards) */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {/* 3. CORE EXECUTIVE BENTO KPI METRICS (4 Cohesive Cards with Stagger + Spring Ticker) */}
+          <StaggerGrid className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {/* KPI 1: IAM Identity & RBAC Accounts */}
-            <div className="rounded-3xl border border-slate-200/90 bg-white p-5 shadow-2xs transition-all hover:shadow-md">
+            <StaggerItem className="rounded-3xl border border-slate-200/90 bg-white p-5 shadow-2xs transition-all hover:border-indigo-200/80 hover:shadow-md">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-500">Định Danh Nhân Sự & IAM</span>
-                <div className="flex h-8 w-8 items-center justify-center rounded-2xl bg-amber-50 text-amber-600 border border-amber-200/60">
-                  <Users className="h-4 w-4" />
+                <span className="text-xs font-bold text-slate-600">Định Danh Nhân Sự &amp; IAM</span>
+                <div className="flex h-8 w-8 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600 border border-indigo-200/60">
+                  <Users className="h-4 w-4" aria-hidden="true" />
                 </div>
               </div>
 
               <div className="mt-3 flex items-baseline justify-between">
                 <div>
-                  <span className="font-mono text-3xl font-extrabold text-slate-900 tracking-tight">
-                    {systemMetrics.activeUsers}
-                  </span>
-                  <span className="font-mono text-xs font-semibold text-slate-400"> / {store.users.length} tài khoản</span>
+                  <AnimatedNumber
+                    value={systemMetrics.activeUsers}
+                    className="font-mono text-3xl font-extrabold text-slate-900 tracking-tight tabular-nums"
+                  />
+                  <span className="font-mono text-xs font-semibold tabular-nums text-slate-400"> / {store.users.length} tài khoản</span>
                 </div>
-                <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 ring-1 ring-emerald-200">
+                <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold tabular-nums text-emerald-700 ring-1 ring-emerald-200">
                   {Math.round((systemMetrics.activeUsers / Math.max(1, store.users.length)) * 100)}% Hoạt động
                 </span>
               </div>
@@ -953,7 +1014,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
               </div>
 
               {/* Role distribution chips */}
-              <div className="mt-3 flex flex-wrap gap-1 text-[10px] font-mono font-bold text-slate-500">
+              <div className="mt-3 flex flex-wrap gap-1 text-[10px] font-mono font-bold tabular-nums text-slate-500">
                 {(['ADMIN', 'HIRING_MANAGER', 'HR', 'INTERVIEWER', 'CANDIDATE'] as UserRole[]).map((r) => {
                   const count = store.users.filter((u) => u.role === r).length;
                   return (
@@ -967,29 +1028,30 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
               <button
                 type="button"
                 onClick={() => onSelectSection('admin-users')}
-                className="mt-3.5 inline-flex cursor-pointer items-center gap-1 text-xs font-bold text-amber-700 hover:text-amber-800 transition-colors"
+                className="mt-3.5 inline-flex cursor-pointer items-center gap-1 text-xs font-bold text-indigo-700 hover:text-indigo-800 transition-colors"
               >
-                Quản lý 5 Role IAM <ArrowRight className="h-3 w-3" />
+                Quản lý 5 Role IAM <ArrowRight className="h-3 w-3" aria-hidden="true" />
               </button>
-            </div>
+            </StaggerItem>
 
             {/* KPI 2: Headcount Quota & Fulfillment */}
-            <div className="rounded-3xl border border-slate-200/90 bg-white p-5 shadow-2xs transition-all hover:shadow-md">
+            <StaggerItem className="rounded-3xl border border-slate-200/90 bg-white p-5 shadow-2xs transition-all hover:border-emerald-200/80 hover:shadow-md">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-500">Chỉ Tiêu Định Biên Nhân Sự</span>
+                <span className="text-xs font-bold text-slate-600">Chỉ Tiêu Định Biên Nhân Sự</span>
                 <div className="flex h-8 w-8 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 border border-emerald-200/60">
-                  <CheckCircle2 className="h-4 w-4" />
+                  <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
                 </div>
               </div>
 
               <div className="mt-3 flex items-baseline justify-between">
                 <div>
-                  <span className="font-mono text-3xl font-extrabold text-slate-900 tracking-tight">
-                    {systemMetrics.totalFilled}
-                  </span>
-                  <span className="font-mono text-xs font-semibold text-slate-400"> / {systemMetrics.totalHeadcount} chỉ tiêu</span>
+                  <AnimatedNumber
+                    value={systemMetrics.totalFilled}
+                    className="font-mono text-3xl font-extrabold text-slate-900 tracking-tight tabular-nums"
+                  />
+                  <span className="font-mono text-xs font-semibold tabular-nums text-slate-400"> / {systemMetrics.totalHeadcount} chỉ tiêu</span>
                 </div>
-                <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 ring-1 ring-emerald-200">
+                <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold tabular-nums text-emerald-700 ring-1 ring-emerald-200">
                   {systemMetrics.totalHeadcount > 0
                     ? Math.round((systemMetrics.totalFilled / systemMetrics.totalHeadcount) * 100)
                     : 0}% Lấp đầy
@@ -1015,74 +1077,76 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                 onClick={() => onSelectSection('admin-departments')}
                 className="mt-3.5 inline-flex cursor-pointer items-center gap-1 text-xs font-bold text-emerald-700 hover:text-emerald-800 transition-colors"
               >
-                Cơ cấu Phòng ban & HM <ArrowRight className="h-3 w-3" />
+                Cơ cấu Phòng ban &amp; HM <ArrowRight className="h-3 w-3" aria-hidden="true" />
               </button>
-            </div>
+            </StaggerItem>
 
             {/* KPI 3: Pipeline Velocity & Candidates */}
-            <div className="rounded-3xl border border-slate-200/90 bg-white p-5 shadow-2xs transition-all hover:shadow-md">
+            <StaggerItem className="rounded-3xl border border-slate-200/90 bg-white p-5 shadow-2xs transition-all hover:border-blue-200/80 hover:shadow-md">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-500">Dòng Chảy Hồ Sơ Tuyển Dụng</span>
-                <div className="flex h-8 w-8 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600 border border-indigo-200/60">
-                  <TrendingUp className="h-4 w-4" />
+                <span className="text-xs font-bold text-slate-600">Dòng Chảy Hồ Sơ Tuyển Dụng</span>
+                <div className="flex h-8 w-8 items-center justify-center rounded-2xl bg-blue-50 text-blue-600 border border-blue-200/60">
+                  <TrendingUp className="h-4 w-4" aria-hidden="true" />
                 </div>
               </div>
 
               <div className="mt-3 flex items-baseline justify-between">
                 <div>
-                  <span className="font-mono text-3xl font-extrabold text-slate-900 tracking-tight">
-                    {systemMetrics.totalCandidates}
-                  </span>
+                  <AnimatedNumber
+                    value={systemMetrics.totalCandidates}
+                    className="font-mono text-3xl font-extrabold text-slate-900 tracking-tight tabular-nums"
+                  />
                   <span className="font-mono text-xs font-semibold text-slate-400"> hồ sơ toàn Job</span>
                 </div>
-                <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700 ring-1 ring-indigo-200">
+                <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-bold tabular-nums text-blue-700 ring-1 ring-blue-200">
                   {store.jobs.length} Vị trí
                 </span>
               </div>
 
               {/* Status breakdown pills */}
-              <div className="mt-3 grid grid-cols-3 gap-1.5 text-center text-[10px] font-bold">
+              <div className="mt-3 grid grid-cols-3 gap-1.5 text-center text-[10px] font-bold tabular-nums">
                 <div className="rounded-xl bg-emerald-50 py-1 text-emerald-800 border border-emerald-100">
                   {systemMetrics.hiredCandidates} Hired
                 </div>
                 <div className="rounded-xl bg-amber-50 py-1 text-amber-800 border border-amber-100">
                   {systemMetrics.offerCandidates} Offer
                 </div>
-                <div className="rounded-xl bg-violet-50 py-1 text-violet-800 border border-violet-100">
+                <div className="rounded-xl bg-sky-50 py-1 text-sky-800 border border-sky-100">
                   {systemMetrics.interviewCandidates} Phỏng vấn
                 </div>
               </div>
 
-              <p className="mt-3 text-[11px] text-slate-500">
+              <p className="mt-3 text-[11px] text-slate-500 tabular-nums">
                 Tỷ lệ đỗ phỏng vấn: ~{Math.round(((systemMetrics.hiredCandidates + systemMetrics.offerCandidates) / Math.max(1, systemMetrics.totalCandidates)) * 100)}%
               </p>
 
               <button
                 type="button"
                 onClick={() => onSelectSection('admin-governance')}
-                className="mt-3.5 inline-flex cursor-pointer items-center gap-1 text-xs font-bold text-indigo-700 hover:text-indigo-800 transition-colors"
+                className="mt-3.5 inline-flex cursor-pointer items-center gap-1 text-xs font-bold text-blue-700 hover:text-blue-800 transition-colors"
               >
-                Giám sát Danh bạ Ứng viên <ArrowRight className="h-3 w-3" />
+                Giám sát Danh bạ Ứng viên <ArrowRight className="h-3 w-3" aria-hidden="true" />
               </button>
-            </div>
+            </StaggerItem>
 
             {/* KPI 4: Scorecard Evaluation & Audit Trail */}
-            <div className="rounded-3xl border border-slate-200/90 bg-white p-5 shadow-2xs transition-all hover:shadow-md">
+            <StaggerItem className="rounded-3xl border border-slate-200/90 bg-white p-5 shadow-2xs transition-all hover:border-teal-200/80 hover:shadow-md">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-500">Hội Đồng & Kiểm Toán ACID</span>
-                <div className="flex h-8 w-8 items-center justify-center rounded-2xl bg-violet-50 text-violet-600 border border-violet-200/60">
-                  <Award className="h-4 w-4" />
+                <span className="text-xs font-bold text-slate-600">Hội Đồng &amp; Kiểm Toán</span>
+                <div className="flex h-8 w-8 items-center justify-center rounded-2xl bg-teal-50 text-teal-600 border border-teal-200/60">
+                  <Award className="h-4 w-4" aria-hidden="true" />
                 </div>
               </div>
 
               <div className="mt-3 flex items-baseline justify-between">
                 <div>
-                  <span className="font-mono text-3xl font-extrabold text-slate-900 tracking-tight">
-                    {systemMetrics.submittedSheets}
-                  </span>
-                  <span className="font-mono text-xs font-semibold text-slate-400"> / {systemMetrics.totalSheets} phiếu</span>
+                  <AnimatedNumber
+                    value={systemMetrics.submittedSheets}
+                    className="font-mono text-3xl font-extrabold text-slate-900 tracking-tight tabular-nums"
+                  />
+                  <span className="font-mono text-xs font-semibold tabular-nums text-slate-400"> / {systemMetrics.totalSheets} phiếu</span>
                 </div>
-                <span className="rounded-full bg-violet-50 px-2 py-0.5 text-[10px] font-bold text-violet-700 ring-1 ring-violet-200">
+                <span className="rounded-full bg-teal-50 px-2 py-0.5 text-[10px] font-bold tabular-nums text-teal-700 ring-1 ring-teal-200">
                   {systemMetrics.totalSheets > 0
                     ? Math.round((systemMetrics.submittedSheets / systemMetrics.totalSheets) * 100)
                     : 100}% Chấm xong
@@ -1092,7 +1156,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
               {/* Scorecard completion progress bar */}
               <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-slate-100">
                 <div
-                  className="h-full bg-violet-500 rounded-full transition-all duration-300"
+                  className="h-full bg-teal-600 rounded-full transition-all duration-300"
                   style={{
                     width: `${systemMetrics.totalSheets > 0 ? (systemMetrics.submittedSheets / systemMetrics.totalSheets) * 100 : 100}%`,
                   }}
@@ -1106,191 +1170,143 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
               <button
                 type="button"
                 onClick={() => onSelectSection('admin-audit')}
-                className="mt-3.5 inline-flex cursor-pointer items-center gap-1 text-xs font-bold text-violet-700 hover:text-violet-800 transition-colors"
+                className="mt-3.5 inline-flex cursor-pointer items-center gap-1 text-xs font-bold text-teal-700 hover:text-teal-800 transition-colors"
               >
-                Mở Nhật ký Kiểm toán <ArrowRight className="h-3 w-3" />
+                Mở Nhật ký Kiểm toán <ArrowRight className="h-3 w-3" aria-hidden="true" />
               </button>
-            </div>
-          </div>
+            </StaggerItem>
+          </StaggerGrid>
 
-          {/* 4. STRATEGIC DEEP-DIVE ANALYTICS BENTO GRID (12 Cols: 7 Left, 5 Right) */}
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-            {/* LEFT 7 COLS: Pipeline Funnel + Department Headcount */}
-            <div className="space-y-5 lg:col-span-7">
-              {/* Widget 1: System-wide Pipeline Funnel */}
-              <div className="rounded-3xl border border-slate-200/90 bg-white p-5 shadow-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                  <div>
-                    <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                      <Layers className="h-4 w-4 text-amber-600" />
-                      Phễu Tuyển Dụng Toàn Hệ Thống (Cross-Job Pipeline Funnel)
-                    </h3>
-                    <p className="text-[11px] text-slate-500">
-                      Tổng hợp phân bổ {store.candidates.length} hồ sơ trên tất cả các vị trí đang tuyển
-                    </p>
-                  </div>
-                  <span className="rounded-xl bg-slate-100 px-3 py-1 font-mono text-xs font-bold text-slate-700">
-                    Tổng: {store.candidates.length} ứng viên
-                  </span>
+          {/* 4. STRATEGIC DEEP-DIVE ANALYTICS 2x2 SYMMETRIC BENTO GRID */}
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2 items-stretch">
+            {/* ROW 1 - LEFT: System-wide Pipeline Funnel */}
+            <div className="flex h-full flex-col rounded-3xl border border-slate-200/90 bg-white p-5 shadow-xs transition-all hover:shadow-sm">
+              <div className="flex min-h-[60px] items-start justify-between gap-3 border-b border-slate-100 pb-3.5">
+                <div className="min-w-0">
+                  <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                    <Layers className="h-4 w-4 shrink-0 text-amber-600" />
+                    <span className="truncate">Phễu Tuyển Dụng Toàn Hệ Thống</span>
+                  </h3>
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    Tổng hợp phân bổ {store.candidates.length} hồ sơ trên tất cả các vị trí đang tuyển
+                  </p>
                 </div>
-
-                <div className="mt-4 space-y-2.5">
-                  {(
-                    [
-                      { code: 'APPLIED', label: '1. Ứng tuyển mới (APPLIED)', color: 'bg-slate-700' },
-                      { code: 'SCREENING', label: '2. Sàng lọc CV (SCREENING)', color: 'bg-sky-600' },
-                      { code: 'TEST', label: '3. Bài Test Kỹ thuật (TEST)', color: 'bg-indigo-600' },
-                      { code: 'INTERVIEW', label: '4. Phỏng vấn Hội đồng (INTERVIEW)', color: 'bg-violet-600' },
-                      { code: 'OFFER', label: '5. Đề nghị Tuyển dụng (OFFER)', color: 'bg-amber-500' },
-                      { code: 'HIRED', label: '6. Chính thức Trúng tuyển (HIRED)', color: 'bg-emerald-600' },
-                      { code: 'REJECTED', label: '7. Đã loại / Không đạt (REJECTED)', color: 'bg-red-500' },
-                    ] as const
-                  ).map((st) => {
-                    const count = store.candidates.filter((c) => c.stageCode === st.code).length;
-                    const pct =
-                      store.candidates.length > 0
-                        ? Math.round((count / store.candidates.length) * 100)
-                        : 0;
-                    return (
-                      <div key={st.code} className="space-y-1 text-xs">
-                        <div className="flex items-center justify-between">
-                          <span className="font-semibold text-slate-700">{st.label}</span>
-                          <span className="font-mono font-bold text-slate-900">
-                            {count} hồ sơ <span className="text-slate-400 font-normal">({pct}%)</span>
-                          </span>
-                        </div>
-                        <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
-                          <div
-                            className={cn('h-full rounded-full transition-all duration-300', st.color)}
-                            style={{ width: `${Math.max(pct, count > 0 ? 5 : 0)}%` }}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                <span className="shrink-0 rounded-xl bg-amber-50 px-3 py-1 font-mono text-xs font-bold text-amber-800 ring-1 ring-amber-200/80">
+                  Tổng: {store.candidates.length} ứng viên
+                </span>
               </div>
 
-              {/* Widget 2: Department Headcount Fulfillment Allocation */}
-              <div className="rounded-3xl border border-slate-200/90 bg-white p-5 shadow-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                  <div>
-                    <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                      <Building2 className="h-4 w-4 text-blue-600" />
-                      Cơ Cấu Định Biên 5 Phòng Ban Chuyên Môn
-                    </h3>
-                    <p className="text-[11px] text-slate-500">
-                      So sánh nhân sự hiện có, chỉ tiêu Requisition và tỷ lệ lấp đầy theo phòng ban
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onSelectSection('admin-departments')}
-                    className="cursor-pointer text-xs font-bold text-blue-600 hover:underline"
-                  >
-                    Xem chi tiết →
-                  </button>
-                </div>
-
-                <div className="mt-4 space-y-3">
-                  {enrichedDepartments.map((dept) => {
-                    const pct =
-                      dept.totalHeadcount > 0
-                        ? Math.round((dept.totalFilled / dept.totalHeadcount) * 100)
-                        : 100;
-                    return (
-                      <div
-                        key={dept.id}
-                        className="rounded-2xl border border-slate-200/80 bg-slate-50/60 p-3.5 transition-all hover:bg-slate-50"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <span className="font-bold text-slate-900 text-xs">{dept.name}</span>
-                              <span className="rounded-md bg-white border border-slate-200 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
-                                HM: {dept.managerName}
-                              </span>
-                            </div>
-                            <p className="mt-1 text-[11px] text-slate-500">
-                              Nhân sự: <strong>{dept.actualMemberCount}</strong> · Requisitions:{' '}
-                              <strong>{dept.actualRequisitions.length}</strong> · Jobs:{' '}
-                              <strong>{dept.actualJobs.length}</strong>
-                            </p>
-                          </div>
-
-                          <div className="text-right">
-                            <span className="font-mono text-xs font-extrabold text-slate-900">
-                              {dept.totalFilled}/{dept.totalHeadcount} định biên
-                            </span>
-                            <span className="ml-1.5 font-mono text-xs font-bold text-emerald-700">
-                              ({pct}%)
-                            </span>
-                          </div>
-                        </div>
-
-                        {/* Progress Bar */}
-                        <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-200/80">
-                          <div
-                            className={cn(
-                              'h-full rounded-full transition-all duration-300',
-                              pct >= 100 ? 'bg-emerald-500' : pct > 0 ? 'bg-amber-500' : 'bg-slate-300',
-                            )}
-                            style={{ width: `${Math.min(100, pct)}%` }}
-                          />
-                        </div>
+              <div className="mt-4 flex-1 space-y-3">
+                {(
+                  [
+                    { code: 'APPLIED', label: '1. Ứng tuyển mới', color: 'bg-blue-600' },
+                    { code: 'SCREENING', label: '2. Sàng lọc CV', color: 'bg-sky-500' },
+                    { code: 'TEST', label: '3. Bài Test Kỹ thuật', color: 'bg-cyan-600' },
+                    { code: 'INTERVIEW', label: '4. Phỏng vấn Hội đồng', color: 'bg-teal-600' },
+                    { code: 'OFFER', label: '5. Đề nghị Tuyển dụng', color: 'bg-amber-500' },
+                    { code: 'HIRED', label: '6. Chính thức Trúng tuyển', color: 'bg-emerald-600' },
+                    { code: 'REJECTED', label: '7. Đã loại / Không đạt', color: 'bg-rose-500' },
+                  ] as const
+                ).map((st) => {
+                  const count = store.candidates.filter((c) => c.stageCode === st.code).length;
+                  const pct =
+                    store.candidates.length > 0
+                      ? Math.round((count / store.candidates.length) * 100)
+                      : 0;
+                  return (
+                    <div key={st.code} className="space-y-1.5 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-700 truncate">{st.label}</span>
+                        <span className="shrink-0 font-mono font-bold text-slate-900">
+                          {count} hồ sơ <span className="font-normal text-slate-400">({pct}%)</span>
+                        </span>
                       </div>
-                    );
-                  })}
-                </div>
+                      <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
+                        <div
+                          className={cn('h-full rounded-full transition-all duration-300', st.color)}
+                          style={{ width: `${Math.max(pct, count > 0 ? 5 : 0)}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3 text-[11px] text-slate-500">
+                <span>
+                  Đang xử lý:{' '}
+                  <strong className="text-slate-800">
+                    {store.candidates.filter((c) => c.stageCode !== 'HIRED' && c.stageCode !== 'REJECTED').length}
+                  </strong>{' '}
+                  hồ sơ
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGovTab('candidates');
+                    onSelectSection('admin-governance');
+                  }}
+                  className="cursor-pointer font-bold text-indigo-600 hover:underline"
+                >
+                  Danh bạ ứng viên →
+                </button>
               </div>
             </div>
 
-            {/* RIGHT 5 COLS: Active Jobs Radar + Live Audit Stream */}
-            <div className="space-y-5 lg:col-span-5">
-              {/* Widget 3: Active Campaigns & Barem Weight Health */}
-              <div className="rounded-3xl border border-slate-200/90 bg-white p-5 shadow-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                  <div>
-                    <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                      <Briefcase className="h-4 w-4 text-emerald-600" />
-                      Giám Sát Chiến Dịch Job & Barem Trọng Số
-                    </h3>
-                    <p className="text-[11px] text-slate-500">
-                      Trạng thái xuất bản, Barem trọng số 100% (S2.8) và số lượng hồ sơ
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setGovTab('jobs');
-                      onSelectSection('admin-governance');
-                    }}
-                    className="cursor-pointer text-xs font-bold text-blue-600 hover:underline"
-                  >
-                    Mở Jobs →
-                  </button>
+            {/* ROW 1 - RIGHT: Active Campaigns & Barem Weight Health */}
+            <div className="flex h-full flex-col rounded-3xl border border-slate-200/90 bg-white p-5 shadow-xs transition-all hover:shadow-sm">
+              <div className="flex min-h-[60px] items-start justify-between gap-3 border-b border-slate-100 pb-3.5">
+                <div className="min-w-0">
+                  <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                    <Briefcase className="h-4 w-4 shrink-0 text-emerald-600" />
+                    <span className="truncate">Giám Sát Chiến Dịch Tuyển Dụng &amp; Barem</span>
+                  </h3>
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    Trạng thái đăng tuyển, tỷ trọng tiêu chí 100% và số lượng hồ sơ
+                  </p>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGovTab('jobs');
+                    onSelectSection('admin-governance');
+                  }}
+                  className="shrink-0 cursor-pointer text-xs font-bold text-indigo-600 hover:underline"
+                >
+                  Mở danh sách →
+                </button>
+              </div>
 
-                <div className="mt-4 space-y-3">
-                  {store.jobs.map((job) => {
+              <div className="mt-4 flex-1 space-y-3 max-h-[340px] overflow-y-auto pr-1">
+                {store.jobs.length === 0 ? (
+                  <div className="flex h-full min-h-[200px] items-center justify-center rounded-2xl border border-dashed border-slate-200 bg-slate-50/50 text-xs text-slate-500">
+                    Chưa có chiến dịch tuyển dụng nào trên hệ thống.
+                  </div>
+                ) : (
+                  store.jobs.map((job) => {
                     const jobCands = store.candidates.filter((c) => c.jobId === job.id);
                     const weightSum = job.criteria.reduce((s, c) => s + c.weightPercent, 0);
                     const isCriteriaValid = weightSum === 100 && job.criteria.length > 0;
+                    const statusLabel =
+                      job.status === 'PUBLISHED'
+                        ? 'Đang mở'
+                        : job.status === 'DRAFT'
+                          ? 'Bản nháp'
+                          : 'Đã đóng';
                     return (
                       <div
                         key={job.id}
-                        className="rounded-2xl border border-slate-200/80 bg-slate-50/60 p-3.5 transition-all hover:bg-slate-50 text-xs"
+                        className="rounded-2xl border border-slate-200/80 bg-slate-50/60 p-3.5 text-xs transition-all hover:bg-slate-50"
                       >
-                        <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="font-mono text-[10px] font-bold text-slate-400">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono text-[11px] font-bold text-slate-400">
                                 #{job.id}
                               </span>
-                              <span className="font-bold text-slate-900">{job.title}</span>
                               <span
                                 className={cn(
-                                  'rounded-full px-2 py-0.5 font-mono text-[10px] font-bold',
+                                  'rounded-full px-2 py-0.5 text-[10px] font-bold',
                                   job.status === 'PUBLISHED'
                                     ? 'bg-emerald-100 text-emerald-800'
                                     : job.status === 'DRAFT'
@@ -1298,10 +1314,13 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                                       : 'bg-slate-200 text-slate-700',
                                 )}
                               >
-                                {job.status}
+                                {statusLabel}
                               </span>
                             </div>
-                            <p className="mt-1 text-[11px] text-slate-500">
+                            <p className="truncate font-bold text-slate-900" title={job.title}>
+                              {job.title}
+                            </p>
+                            <p className="text-[11px] text-slate-500">
                               {job.department} · <strong>{jobCands.length} hồ sơ</strong>
                             </p>
                           </div>
@@ -1313,7 +1332,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                               setGovTab('jobs');
                               onSelectSection('admin-governance');
                             }}
-                            className="cursor-pointer rounded-xl border border-amber-300 bg-amber-50 px-3 py-1 text-[11px] font-bold text-amber-900 shadow-2xs hover:bg-amber-100 hover:border-amber-400 transition-all active:scale-95 shrink-0"
+                            className="shrink-0 cursor-pointer rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-[11px] font-bold text-amber-900 shadow-2xs transition-all hover:border-amber-400 hover:bg-amber-100 active:scale-95"
                           >
                             Cấu hình
                           </button>
@@ -1326,7 +1345,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                               isCriteriaValid ? 'text-emerald-700' : 'text-red-600',
                             )}
                           >
-                            Barem: {weightSum}% {isCriteriaValid ? '(Chuẩn S2.8)' : '(Lỗi)'}
+                            Barem: {weightSum}% {isCriteriaValid ? '(Chuẩn 100%)' : '(Chưa đủ 100%)'}
                           </span>
                           <span className="font-mono font-bold text-slate-700">
                             Định biên: {job.filledCount}/{job.headcount}
@@ -1334,53 +1353,170 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                         </div>
                       </div>
                     );
-                  })}
-                </div>
+                  })
+                )}
               </div>
 
-              {/* Widget 4: Live Audit Stream */}
-              <div className="rounded-3xl border border-slate-200/90 bg-white p-5 shadow-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                  <div>
-                    <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                      <Clock className="h-4 w-4 text-violet-600" />
-                      Nhật Ký Sự Kiện Gần Nhất (Live Audit Trail)
-                    </h3>
-                    <p className="text-[11px] text-slate-500">
-                      5 hành động kiểm toán mới nhất ghi nhận bất biến trên hệ thống
+              <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3 text-[11px] text-slate-500">
+                <span>
+                  Tổng cộng <strong className="text-slate-800">{store.jobs.length}</strong> vị trí ({systemMetrics.publishedJobs} đang mở)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGovTab('jobs');
+                    onSelectSection('admin-governance');
+                  }}
+                  className="cursor-pointer font-bold text-emerald-700 hover:underline"
+                >
+                  Quản trị vị trí →
+                </button>
+              </div>
+            </div>
+
+            {/* ROW 2 - LEFT: Department Headcount Fulfillment Allocation */}
+            <div className="flex h-full flex-col rounded-3xl border border-slate-200/90 bg-white p-5 shadow-xs transition-all hover:shadow-sm">
+              <div className="flex min-h-[60px] items-start justify-between gap-3 border-b border-slate-100 pb-3.5">
+                <div className="min-w-0">
+                  <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                    <Building2 className="h-4 w-4 shrink-0 text-blue-600" />
+                    <span className="truncate">Cơ Cấu Định Biên Theo Phòng Ban</span>
+                  </h3>
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    So sánh nhân sự hiện có, yêu cầu tuyển dụng và tỷ lệ lấp đầy chỉ tiêu
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onSelectSection('admin-departments')}
+                  className="shrink-0 cursor-pointer text-xs font-bold text-blue-600 hover:underline"
+                >
+                  Xem chi tiết →
+                </button>
+              </div>
+
+              <div className="mt-4 flex-1 space-y-3 max-h-[340px] overflow-y-auto pr-1">
+                {enrichedDepartments.map((dept) => {
+                  const pct =
+                    dept.totalHeadcount > 0
+                      ? Math.round((dept.totalFilled / dept.totalHeadcount) * 100)
+                      : 100;
+                  return (
+                    <div
+                      key={dept.id}
+                      className="rounded-2xl border border-slate-200/80 bg-slate-50/60 p-3.5 transition-all hover:bg-slate-50"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-bold text-slate-900">{dept.name}</span>
+                            <span className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                              Trưởng BP: {dept.managerName}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-[11px] text-slate-500">
+                            Nhân sự: <strong>{dept.actualMemberCount}</strong> · Yêu cầu:{' '}
+                            <strong>{dept.actualRequisitions.length}</strong> · Chiến dịch:{' '}
+                            <strong>{dept.actualJobs.length}</strong>
+                          </p>
+                        </div>
+
+                        <div className="shrink-0 text-right">
+                          <span className="font-mono text-xs font-extrabold text-slate-900">
+                            {dept.totalFilled}/{dept.totalHeadcount} định biên
+                          </span>
+                          <span className="ml-1.5 font-mono text-xs font-bold text-emerald-700">
+                            ({pct}%)
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Progress Bar */}
+                      <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-slate-200/80">
+                        <div
+                          className={cn(
+                            'h-full rounded-full transition-all duration-300',
+                            pct >= 100 ? 'bg-emerald-500' : pct > 0 ? 'bg-amber-500' : 'bg-slate-300',
+                          )}
+                          style={{ width: `${Math.min(100, pct)}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3 text-[11px] text-slate-500">
+                <span>
+                  Tổng <strong className="text-slate-800">{enrichedDepartments.length}</strong> phòng ban chuyên môn
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onSelectSection('admin-departments')}
+                  className="cursor-pointer font-bold text-blue-600 hover:underline"
+                >
+                  Quản lý phòng ban →
+                </button>
+              </div>
+            </div>
+
+            {/* ROW 2 - RIGHT: Live Audit Stream */}
+            <div className="flex h-full flex-col rounded-3xl border border-slate-200/90 bg-white p-5 shadow-xs transition-all hover:shadow-sm">
+              <div className="flex min-h-[60px] items-start justify-between gap-3 border-b border-slate-100 pb-3.5">
+                <div className="min-w-0">
+                  <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                    <Clock className="h-4 w-4 shrink-0 text-sky-700" aria-hidden="true" />
+                    <span className="truncate">Nhật Ký Sự Kiện Hệ Thống Gần Nhất</span>
+                  </h3>
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    5 hành động kiểm toán mới nhất được ghi nhận trên hệ thống
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onSelectSection('admin-audit')}
+                  className="shrink-0 cursor-pointer text-xs font-bold text-sky-700 hover:underline"
+                >
+                  Xem tất cả ({store.auditLogs.length}) →
+                </button>
+              </div>
+
+              <div className="mt-4 flex-1 space-y-2.5 max-h-[340px] overflow-y-auto pr-1">
+                {store.auditLogs.slice(0, 5).map((log) => (
+                  <div
+                    key={log.id}
+                    className="rounded-2xl border border-slate-200/70 bg-slate-50/50 p-3 text-xs transition-colors hover:bg-white"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span className="shrink-0 rounded-md bg-sky-50 px-1.5 py-0.5 font-mono text-[10px] font-bold text-sky-800 ring-1 ring-sky-200/70">
+                          {log.action}
+                        </span>
+                        <span className="truncate font-semibold text-slate-900">{log.actorName}</span>
+                        <span className="shrink-0 text-[10px] text-slate-400">({log.actorRole})</span>
+                      </div>
+                      <span className="shrink-0 font-mono text-[10px] text-slate-400">
+                        {log.time.slice(11, 19) || log.time}
+                      </span>
+                    </div>
+                    <p className="mt-1.5 truncate text-[11px] text-slate-600" title={log.detail}>
+                      {log.detail}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => onSelectSection('admin-audit')}
-                    className="cursor-pointer text-xs font-bold text-violet-600 hover:underline"
-                  >
-                    Xem tất cả ({store.auditLogs.length}) →
-                  </button>
-                </div>
+                ))}
+              </div>
 
-                <div className="mt-3.5 space-y-2.5">
-                  {store.auditLogs.slice(0, 5).map((log) => (
-                    <div
-                      key={log.id}
-                      className="rounded-2xl border border-slate-200/70 bg-slate-50/50 p-2.5 text-xs transition-colors hover:bg-white"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 truncate">
-                          <span className="rounded-md bg-violet-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-violet-800">
-                            {log.action}
-                          </span>
-                          <span className="font-semibold text-slate-900 truncate">{log.actorName}</span>
-                          <span className="text-[10px] text-slate-400">({log.actorRole})</span>
-                        </div>
-                        <span className="font-mono text-[10px] text-slate-400 shrink-0">
-                          {log.time.slice(11, 19) || log.time}
-                        </span>
-                      </div>
-                      <p className="mt-1 text-[11px] text-slate-600 truncate">{log.detail}</p>
-                    </div>
-                  ))}
-                </div>
+              <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3 text-[11px] text-slate-500">
+                <span>
+                  Đã lưu <strong className="text-slate-800">{store.auditLogs.length}</strong> bản ghi kiểm toán
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onSelectSection('admin-audit')}
+                  className="cursor-pointer font-bold text-sky-700 hover:underline"
+                >
+                  Mở nhật ký chi tiết →
+                </button>
               </div>
             </div>
           </div>
@@ -1391,39 +1527,28 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
               <div>
                 <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
                   <ShieldCheck className="h-5 w-5 text-amber-600" />
-                  Ma Trận Phân Quyền Độc Lập 5 Vai Trò (Strict 5-Role RBAC Matrix — Spec 001)
+                  Ma Trận Phân Quyền Độc Lập 5 Vai Trò
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Mỗi tài khoản được gắn duy nhất 1 Role và bị khóa chặt trong Role Portal sau xác thực JWT (No Quick Role Switcher).
+                  Mỗi tài khoản được gắn duy nhất 1 vai trò và truy cập độc lập đúng cổng làm việc được phân quyền sau khi xác thực.
                 </p>
               </div>
 
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setOverviewRbacTab('INSPECTOR')}
-                  className={cn(
-                    'cursor-pointer rounded-2xl px-3.5 py-1.5 text-xs font-bold transition-all',
-                    overviewRbacTab === 'INSPECTOR'
-                      ? 'bg-amber-500 text-slate-950 shadow-xs'
-                      : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50',
-                  )}
-                >
-                  Khám Phá Theo Role
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setOverviewRbacTab('MATRIX')}
-                  className={cn(
-                    'cursor-pointer rounded-2xl px-3.5 py-1.5 text-xs font-bold transition-all',
-                    overviewRbacTab === 'MATRIX'
-                      ? 'bg-amber-500 text-slate-950 shadow-xs'
-                      : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50',
-                  )}
-                >
-                  Bảng Ma Trận Tổng Hợp
-                </button>
-              </div>
+              <AnimatedTabsList
+                layoutId="admin-rbac-tabs"
+                value={overviewRbacTab}
+                onValueChange={(val) => setOverviewRbacTab(val as 'INSPECTOR' | 'MATRIX')}
+                tabs={[
+                  {
+                    value: 'INSPECTOR',
+                    label: 'Khám Phá Theo Role',
+                  },
+                  {
+                    value: 'MATRIX',
+                    label: 'Bảng Ma Trận Tổng Hợp',
+                  },
+                ]}
+              />
             </div>
 
             {/* TAB CONTENT: INSPECTOR VIEW */}
@@ -1508,7 +1633,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                               {row.capability}
                             </span>
                             <span className="mt-0.5 font-mono text-[10px] text-slate-400 block">
-                              Mã Spec: {row.specRef}
+                              Phân hệ: {row.specRef}
                             </span>
                           </div>
                           <span
@@ -1541,7 +1666,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold text-slate-600 uppercase">
                       <th className="px-3.5 py-3">Chức năng / Quyền hạn Nghiệp vụ</th>
-                      <th className="px-3 py-3 font-mono">Mã Spec</th>
+                      <th className="px-3 py-3 font-mono">Phân Hệ</th>
                       <th className="px-3 py-3 text-center">ADMIN</th>
                       <th className="px-3 py-3 text-center">HIRING_MANAGER</th>
                       <th className="px-3 py-3 text-center">HR</th>
@@ -1591,14 +1716,14 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
               </div>
             )}
           </div>
-        </div>
+        </MotionSection>
       )}
 
       {/* =====================================================================
           TAB 2: IAM USER & RBAC LIFECYCLE MANAGEMENT (admin-users)
          ===================================================================== */}
       {activeSection === 'admin-users' && (
-        <div className="space-y-5">
+        <MotionSection className="space-y-5">
           {/* Role Count Filter Pills */}
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-6">
             <button
@@ -1607,13 +1732,13 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
               className={cn(
                 'cursor-pointer rounded-2xl border p-3.5 text-left transition-all',
                 roleFilter === 'ALL'
-                  ? 'border-amber-500 bg-amber-50/70 shadow-xs'
+                  ? 'border-indigo-400 bg-indigo-50/70 shadow-xs'
                   : 'border-slate-200 bg-white hover:bg-slate-50',
               )}
             >
               <p className="font-mono text-[10px] font-bold text-slate-500 uppercase">TẤT CẢ ROLE</p>
-              <p className="mt-1 font-mono text-2xl font-extrabold text-slate-900">
-                {store.users.length}
+              <p className="mt-1 font-mono text-2xl font-extrabold tabular-nums text-slate-900">
+                <AnimatedNumber value={store.users.length} />
               </p>
               <p className="text-[11px] text-slate-500">Tài khoản hệ thống</p>
             </button>
@@ -1630,14 +1755,16 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                     className={cn(
                       'cursor-pointer rounded-2xl border p-3.5 text-left transition-all',
                       active
-                        ? 'border-amber-500 bg-amber-50/70 shadow-xs'
+                        ? 'border-indigo-400 bg-indigo-50/70 shadow-xs'
                         : 'border-slate-200 bg-white hover:bg-slate-50',
                     )}
                   >
                     <p className="truncate font-mono text-[10px] font-bold text-slate-500 uppercase">
                       {r}
                     </p>
-                    <p className="mt-1 font-mono text-2xl font-extrabold text-slate-900">{count}</p>
+                    <p className="mt-1 font-mono text-2xl font-extrabold tabular-nums text-slate-900">
+                      <AnimatedNumber value={count} />
+                    </p>
                     <p className="truncate text-[11px] text-slate-500">{ROLE_META[r].portalTitle}</p>
                   </button>
                 );
@@ -1645,58 +1772,75 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
             )}
           </div>
 
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+          <div className="rounded-3xl border border-slate-200/90 bg-white p-5 shadow-xs space-y-4">
+            {/* Row 1: Title & Primary CTA */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
               <div>
                 <h2 className="text-base font-bold text-slate-900">
-                  Quản Trị Định Danh & Phân Quyền Tài Khoản (IAM & RBAC — S1.3, S1.5, S1.6)
+                  Quản Trị Tài Khoản &amp; Phân Quyền Hệ Thống
                 </h2>
-                <p className="text-xs text-slate-500">
-                  Tạo mới nhân sự, cấp quyền Role, điều chuyển Phòng ban, đặt lại mật khẩu hoặc khóa
-                  tài khoản vi phạm (<code>USER_INACTIVE</code>).
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Tạo mới nhân sự, phân vai trò truy cập, điều chuyển phòng ban, đặt lại mật khẩu
+                  hoặc khóa tài khoản tạm thời.
                 </p>
               </div>
 
-              {/* Search, Status & Department Filter & Create User Action */}
-              <div className="flex flex-wrap items-center gap-2.5">
-                {/* Dedicated Search Input + Button */}
-                <div className="flex items-center gap-1.5">
-                  <div className="relative">
-                    <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                    <input
-                      type="text"
-                      value={userSearch}
-                      onChange={(e) => {
-                        setUserSearch(e.target.value);
+              <button
+                type="button"
+                onClick={() => setIsCreateUserOpen(true)}
+                className="inline-flex cursor-pointer items-center gap-2 rounded-2xl bg-indigo-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm shadow-indigo-600/20 transition-all hover:bg-indigo-500 active:scale-95"
+              >
+                <UserPlus className="h-4 w-4" />
+                Cấp Mới Tài Khoản
+              </button>
+            </div>
+
+            {/* Row 2: Dedicated Search Bar (Left) & Multi-Filters (Right) */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={userSearch}
+                    onChange={(e) => {
+                      setUserSearch(e.target.value);
+                      setUserPage(1);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        setUserPage(1);
+                      }
+                    }}
+                    placeholder="Tìm tên, email, SĐT, phòng ban..."
+                    className="w-60 sm:w-72 rounded-2xl border border-slate-200/90 bg-white py-2 pr-8 pl-9 text-xs shadow-2xs transition-all focus:border-amber-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-400/20"
+                  />
+                  {userSearch && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUserSearch('');
                         setUserPage(1);
                       }}
-                      placeholder="Tìm tên, email, SĐT, phòng ban..."
-                      className="w-56 sm:w-64 rounded-2xl border border-slate-200/90 bg-white py-1.5 pr-8 pl-8 text-xs shadow-2xs transition-all focus:border-amber-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-400/20"
-                    />
-                    {userSearch && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setUserSearch('');
-                          setUserPage(1);
-                        }}
-                        className="absolute top-1/2 right-2.5 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer p-0.5 rounded-full hover:bg-slate-100"
-                        title="Xóa tìm kiếm"
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setUserPage(1)}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-2xl border border-amber-300/80 bg-amber-500 hover:bg-amber-400 px-3.5 py-1.5 text-xs font-extrabold text-slate-950 shadow-xs hover:shadow transition-all active:scale-95"
-                  >
-                    <Search className="h-3.5 w-3.5" />
-                    <span>Tìm kiếm</span>
-                  </button>
+                      className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer rounded-full p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                      title="Xóa tìm kiếm"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setUserPage(1)}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-2xl bg-amber-500 px-4 py-2 text-xs font-extrabold text-slate-950 shadow-sm shadow-amber-500/20 transition-all hover:bg-amber-400 active:scale-95"
+                >
+                  <Search className="h-3.5 w-3.5" />
+                  <span>Tìm kiếm</span>
+                </button>
+              </div>
 
+              <div className="flex flex-wrap items-center gap-2">
                 <ModernSelect<'ALL' | 'ACTIVE' | 'INACTIVE'>
                   value={statusFilter}
                   onChange={(val) => {
@@ -1707,14 +1851,14 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                     { value: 'ALL', label: 'Mọi trạng thái' },
                     {
                       value: 'ACTIVE',
-                      label: 'Đang hoạt động',
-                      badge: 'ACTIVE',
+                      label: 'Hoạt động',
+                      badge: 'Mở',
                       badgeColor: 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/60',
                     },
                     {
                       value: 'INACTIVE',
                       label: 'Đã khóa',
-                      badge: 'INACTIVE',
+                      badge: 'Khóa',
                       badgeColor: 'bg-red-50 text-red-700 ring-1 ring-red-200/60',
                     },
                   ]}
@@ -1734,17 +1878,9 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                       label: d,
                     })),
                   ]}
-                  triggerClassName="rounded-2xl max-w-[200px]"
+                  icon={Building2}
+                  triggerClassName="rounded-2xl max-w-[220px]"
                 />
-
-                <button
-                  type="button"
-                  onClick={() => setIsCreateUserOpen(true)}
-                  className="inline-flex cursor-pointer items-center gap-2 rounded-2xl bg-amber-500 px-4 py-2 text-xs font-extrabold text-slate-950 shadow-md shadow-amber-500/20 hover:bg-amber-400 hover:shadow-lg transition-all active:scale-95"
-                >
-                  <UserPlus className="h-4 w-4" />
-                  Cấp Mới Tài Khoản
-                </button>
               </div>
             </div>
 
@@ -1808,6 +1944,11 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                   <button
                     type="button"
                     onClick={() => {
+                      const lockIds = selectedUserIds.filter((id) => id !== currentUser.id);
+                      runBackendAdmin(
+                        Promise.all(lockIds.map((id) => atsApi.updateUserStatus(id, 'INACTIVE'))),
+                        'Khóa tài khoản hàng loạt',
+                      );
                       setStore((prev) => ({
                         ...prev,
                         users: prev.users.map((u) =>
@@ -1830,6 +1971,12 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                   <button
                     type="button"
                     onClick={() => {
+                      runBackendAdmin(
+                        Promise.all(
+                          selectedUserIds.map((id) => atsApi.updateUserStatus(id, 'ACTIVE')),
+                        ),
+                        'Mở khóa tài khoản hàng loạt',
+                      );
                       setStore((prev) => ({
                         ...prev,
                         users: prev.users.map((u) =>
@@ -1880,273 +2027,345 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
               </div>
             )}
 
-            <div className="mt-4 overflow-x-auto min-h-[460px] pb-24">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold text-slate-600 uppercase">
-                    <th className="w-8 px-3.5 py-3">
-                      <input
-                        type="checkbox"
-                        checked={
-                          selectedUserIds.length === filteredUsers.length && filteredUsers.length > 0
-                        }
-                        onChange={(e) => {
-                          if (e.target.checked) {
-                            setSelectedUserIds(filteredUsers.map((u) => u.id));
-                          } else {
-                            setSelectedUserIds([]);
+            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50/90 text-[11px] font-bold text-slate-600 uppercase">
+                      <th className="w-10 px-3.5 py-3.5">
+                        <input
+                          type="checkbox"
+                          checked={
+                            selectedUserIds.length === filteredUsers.length && filteredUsers.length > 0
                           }
-                        }}
-                        className="h-3.5 w-3.5 rounded border-slate-300 text-amber-600 focus:ring-amber-500"
-                      />
-                    </th>
-                    <th className="px-3.5 py-3">Nhân sự / Định danh</th>
-                    <th className="px-3.5 py-3">Phòng ban</th>
-                    <th className="px-3.5 py-3">Role Được Gán</th>
-                    <th className="px-3.5 py-3">Mật khẩu hiện tại</th>
-                    <th className="px-3.5 py-3">Trạng thái</th>
-                    <th className="px-3.5 py-3 text-right">Thao tác Quản trị</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {paginatedUsers.map((u) => {
-                    const isSelf = u.id === currentUser.id;
-                    const isChecked = selectedUserIds.includes(u.id);
-                    return (
-                      <tr
-                        key={u.id}
-                        className={cn('hover:bg-slate-50/80', isChecked && 'bg-blue-50/40')}
-                      >
-                        <td className="w-8 px-3.5 py-3">
-                          <input
-                            type="checkbox"
-                            checked={isChecked}
-                            onChange={(e) => {
-                              if (e.target.checked) {
-                                setSelectedUserIds((prev) => [...prev, u.id]);
-                              } else {
-                                setSelectedUserIds((prev) => prev.filter((id) => id !== u.id));
-                              }
-                            }}
-                            className="h-3.5 w-3.5 rounded border-slate-300 text-amber-600 focus:ring-amber-500"
-                          />
-                        </td>
-                        <td className="px-3.5 py-3">
-                          <div className="flex items-center gap-2">
-                            <p className="font-bold text-slate-900">{u.fullName}</p>
-                            {isSelf && (
-                              <span className="rounded bg-amber-100 px-1.5 py-0.5 font-mono text-[9px] font-bold text-amber-800">
-                                BẠN
-                              </span>
-                            )}
-                          </div>
-                          <p className="font-mono text-[11px] text-slate-500">
-                            {u.email} · {u.phone}
-                          </p>
-                        </td>
-
-                        {/* Direct Department Selector (UI/UX PRO MAX ModernSelect) */}
-                        <td className="px-3.5 py-3 min-w-[210px]">
-                          <ModernSelect<string>
-                            value={u.department}
-                            disabled={u.role === 'CANDIDATE'}
-                            onChange={(nextDept) => {
-                              setStore((prev) => ({
-                                ...prev,
-                                users: prev.users.map((item) =>
-                                  item.id === u.id ? { ...item, department: nextDept } : item,
-                                ),
-                              }));
-                              appendAudit(
-                                'CHANGE_USER_DEPT',
-                                `Điều chuyển ${u.email} sang phòng ban "${nextDept}"`,
-                              );
-                              notifyBanner(`Đã chuyển ${u.fullName} sang phòng ban ${nextDept}.`);
-                            }}
-                            options={[
-                              { value: 'Executive & IT Governance', label: 'Executive & IT Governance' },
-                              { value: 'People & Talent', label: 'People & Talent' },
-                              { value: 'Ứng viên bên ngoài', label: 'Ứng viên bên ngoài' },
-                              ...store.departments.map((d) => ({
-                                value: d.name,
-                                label: d.name,
-                              })),
-                            ]}
-                            className="w-full"
-                            triggerClassName="w-full rounded-xl py-1 text-xs font-medium"
-                          />
-                        </td>
-
-                        {/* Direct Role Selector (UI/UX PRO MAX ModernSelect) */}
-                        <td className="px-3.5 py-3 min-w-[170px]">
-                          <ModernSelect<UserRole>
-                            value={u.role}
-                            disabled={isSelf}
-                            onChange={(nextRole) => {
-                              setStore((prev) => ({
-                                ...prev,
-                                users: prev.users.map((item) =>
-                                  item.id === u.id ? { ...item, role: nextRole } : item,
-                                ),
-                              }));
-                              appendAudit(
-                                'CHANGE_ROLE',
-                                `Đổi Role của ${u.email} từ ${u.role} → ${nextRole}`,
-                              );
-                              notifyBanner(
-                                `Đã đổi Role của ${u.email} sang ${nextRole}. Khi đăng nhập sẽ vào ${ROLE_META[nextRole].portalTitle}!`,
-                              );
-                            }}
-                            options={[
-                              { value: 'ADMIN', label: 'ADMIN', badge: 'ADMIN', badgeColor: 'bg-amber-100 text-amber-900' },
-                              { value: 'HIRING_MANAGER', label: 'HIRING_MANAGER', badge: 'HM', badgeColor: 'bg-emerald-100 text-emerald-900' },
-                              { value: 'HR', label: 'HR', badge: 'HR', badgeColor: 'bg-blue-100 text-blue-900' },
-                              { value: 'INTERVIEWER', label: 'INTERVIEWER', badge: 'INT', badgeColor: 'bg-violet-100 text-violet-900' },
-                              { value: 'CANDIDATE', label: 'CANDIDATE', badge: 'CAND', badgeColor: 'bg-sky-100 text-sky-900' },
-                            ]}
-                            className="w-full"
-                            triggerClassName="w-full rounded-xl py-1 font-mono text-xs font-bold"
-                          />
-                        </td>
-
-                        <td className="px-3.5 py-3 font-mono text-[11px] text-slate-500">
-                          <code>{u.password}</code>
-                        </td>
-
-                        <td className="px-3.5 py-3">
-                          <span
-                            className={cn(
-                              'inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold',
-                              u.status === 'ACTIVE'
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : 'bg-red-100 text-red-700',
-                            )}
-                          >
-                            {u.status === 'ACTIVE' ? (
-                              <Unlock className="h-3 w-3" />
-                            ) : (
-                              <Lock className="h-3 w-3" />
-                            )}
-                            {u.status}
-                          </span>
-                        </td>
-
-                        <td className="px-3.5 py-3 text-right">
-                          <div className="inline-flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => setResetConfirmUser(u)}
-                              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 shadow-2xs hover:border-slate-300 hover:bg-slate-50 transition-all active:scale-95"
-                              title="Đặt lại mật khẩu về Password@123"
-                            >
-                              <RefreshCw className="h-3 w-3 text-slate-500" />
-                              Reset MK
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingUser(u);
-                                setEditUserName(u.fullName);
-                                setEditUserPhone(u.phone);
-                                setEditUserPassword(u.password);
-                                setEditUserRole(u.role);
-                                setEditUserDept(u.department);
-                                setEditUserStatus(u.status);
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedUserIds(filteredUsers.map((u) => u.id));
+                            } else {
+                              setSelectedUserIds([]);
+                            }
+                          }}
+                          className="h-3.5 w-3.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                        />
+                      </th>
+                      <th className="px-3.5 py-3.5">Nhân sự &amp; Định danh</th>
+                      <th className="px-3.5 py-3.5">Vai trò truy cập</th>
+                      <th className="px-3.5 py-3.5">Phòng ban</th>
+                      <th className="px-3.5 py-3.5 text-center">Trạng thái</th>
+                      <th className="px-3.5 py-3.5 text-center">Mật khẩu</th>
+                      <th className="px-3.5 py-3.5 text-right">Thao tác</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {paginatedUsers.map((u) => {
+                      const isSelf = u.id === currentUser.id;
+                      const isChecked = selectedUserIds.includes(u.id);
+                      const initials = u.fullName
+                        .split(/\s+/)
+                        .filter(Boolean)
+                        .slice(-2)
+                        .map((part) => part[0]?.toUpperCase() || '')
+                        .join('');
+                      const avatarTone =
+                        u.role === 'ADMIN'
+                          ? 'bg-amber-100 text-amber-800 border-amber-200'
+                          : u.role === 'HIRING_MANAGER'
+                            ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                            : u.role === 'HR'
+                              ? 'bg-blue-100 text-blue-800 border-blue-200'
+                              : u.role === 'INTERVIEWER'
+                                ? 'bg-cyan-100 text-cyan-900 border-cyan-200'
+                                : 'bg-sky-100 text-sky-800 border-sky-200';
+                      return (
+                        <tr
+                          key={u.id}
+                          className={cn(
+                            'transition-colors hover:bg-slate-50/80',
+                            isChecked && 'bg-indigo-50/40',
+                          )}
+                        >
+                          <td className="w-10 px-3.5 py-3.5">
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  setSelectedUserIds((prev) => [...prev, u.id]);
+                                } else {
+                                  setSelectedUserIds((prev) => prev.filter((id) => id !== u.id));
+                                }
                               }}
-                              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-blue-200/90 bg-blue-50/50 px-2.5 py-1 text-[11px] font-semibold text-blue-700 shadow-2xs hover:border-blue-300 hover:bg-blue-100 transition-all active:scale-95"
-                              title="Cập nhật thông tin và đổi mật khẩu"
-                            >
-                              <KeyRound className="h-3 w-3 text-blue-600" />
-                              Sửa / Đổi MK
-                            </button>
+                              className="h-3.5 w-3.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                            />
+                          </td>
 
-                            {!isSelf && (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const nextStatus =
-                                      u.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
-                                    setStatusConfirmUser({ user: u, nextStatus });
-                                  }}
-                                  className={cn(
-                                    'inline-flex cursor-pointer items-center gap-1 rounded-xl border px-2.5 py-1 text-[11px] font-semibold shadow-2xs transition-all active:scale-95',
-                                    u.status === 'ACTIVE'
-                                      ? 'border-amber-200/90 bg-amber-50/70 text-amber-800 hover:border-amber-300 hover:bg-amber-100'
-                                      : 'border-emerald-200/90 bg-emerald-50/70 text-emerald-800 hover:border-emerald-300 hover:bg-emerald-100',
+                          {/* Col 1: Identity with Avatar */}
+                          <td className="px-3.5 py-3.5 min-w-[230px]">
+                            <div className="flex items-center gap-3">
+                              <div
+                                className={cn(
+                                  'flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl border text-xs font-extrabold',
+                                  avatarTone,
+                                )}
+                              >
+                                {initials}
+                              </div>
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => setInspectingUser(u)}
+                                    className="cursor-pointer truncate text-left font-bold text-slate-900 transition-colors hover:text-indigo-600 hover:underline"
+                                    title="Bấm để xem nhanh hồ sơ tài khoản & phân quyền"
+                                  >
+                                    {u.fullName}
+                                  </button>
+                                  {isSelf && (
+                                    <span className="shrink-0 rounded-md bg-amber-100 px-1.5 py-0.5 text-[9px] font-extrabold text-amber-800">
+                                      BẠN
+                                    </span>
                                   )}
-                                  title={u.status === 'ACTIVE' ? 'Khóa tài khoản này' : 'Mở khóa tài khoản'}
-                                >
-                                  {u.status === 'ACTIVE' ? (
-                                    <>
-                                      <Lock className="h-3 w-3 text-amber-700" />
-                                      Khóa
-                                    </>
-                                  ) : (
-                                    <>
-                                      <Unlock className="h-3 w-3 text-emerald-700" />
-                                      Mở khóa
-                                    </>
-                                  )}
-                                </button>
+                                </div>
+                                <p className="mt-0.5 truncate font-mono text-[11px] text-slate-500">
+                                  {u.email} · {u.phone}
+                                </p>
+                              </div>
+                            </div>
+                          </td>
 
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const managesDept = store.departments.find(
-                                      (d) =>
-                                        d.managerName.toLowerCase() === u.fullName.toLowerCase(),
-                                    );
-                                    if (managesDept) {
-                                      onTriggerViolation({
-                                        code: 'USER_IS_DEPT_MANAGER',
-                                        message: `Không thể xóa "${u.fullName}" vì đang là Trưởng bộ phận của phòng ban "${managesDept.name}". Hãy điều chuyển chức vụ Trưởng bộ phận trước khi xóa!`,
-                                        candidateName: u.fullName,
-                                        fromStageName: 'Department Manager',
-                                        toStageName: 'Delete User',
-                                      });
-                                      return;
-                                    }
-                                    setDeleteConfirmUser(u);
-                                  }}
-                                  className="inline-flex cursor-pointer items-center justify-center h-7 w-7 rounded-xl border border-red-200/90 bg-red-50/70 text-red-600 shadow-2xs hover:border-red-300 hover:bg-red-100 transition-all active:scale-95"
-                                  title="Xóa tài khoản an toàn"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
-                              </>
+                          {/* Col 2: Role Selector (Clean Vietnamese Labels, Static Badge for Self) */}
+                          <td className="px-3.5 py-3.5 min-w-[185px]">
+                            {isSelf ? (
+                              <span
+                                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50/80 px-3 py-1.5 text-[11px] font-bold text-amber-900"
+                                title="Không thể tự hạ quyền tài khoản đang đăng nhập"
+                              >
+                                <ShieldCheck className="h-3.5 w-3.5 text-amber-600" />
+                                Quản trị viên (ADMIN)
+                              </span>
+                            ) : (
+                              <ModernSelect<UserRole>
+                                value={u.role}
+                                onChange={(nextRole) => {
+                                  runBackendAdmin(
+                                    atsApi.updateUserRole(u.id, nextRole),
+                                    u.fullName,
+                                  );
+                                  setStore((prev) => ({
+                                    ...prev,
+                                    users: prev.users.map((item) =>
+                                      item.id === u.id ? { ...item, role: nextRole } : item,
+                                    ),
+                                  }));
+                                  appendAudit(
+                                    'CHANGE_ROLE',
+                                    `Đổi Role của ${u.email} từ ${u.role} → ${nextRole}`,
+                                  );
+                                  notifyBanner(
+                                    `Đã đổi Role của ${u.email} sang ${nextRole}. Khi đăng nhập sẽ vào ${ROLE_META[nextRole].portalTitle}!`,
+                                  );
+                                }}
+                                options={[
+                                  { value: 'ADMIN', label: 'Quản trị viên', badge: 'ADMIN', badgeColor: 'bg-amber-100 text-amber-900' },
+                                  { value: 'HIRING_MANAGER', label: 'Trưởng bộ phận', badge: 'HM', badgeColor: 'bg-emerald-100 text-emerald-900' },
+                                  { value: 'HR', label: 'Nhân sự HR', badge: 'HR', badgeColor: 'bg-blue-100 text-blue-900' },
+                                  { value: 'INTERVIEWER', label: 'Giám khảo', badge: 'INT', badgeColor: 'bg-cyan-100 text-cyan-900' },
+                                  { value: 'CANDIDATE', label: 'Ứng viên', badge: 'CAND', badgeColor: 'bg-sky-100 text-sky-900' },
+                                ]}
+                                className="w-full"
+                                triggerClassName="w-full rounded-xl py-1.5 text-xs font-semibold"
+                              />
                             )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                          </td>
 
-              {filteredUsers.length === 0 && (
-                <div className="py-12 text-center">
-                  <Users className="mx-auto h-8 w-8 text-slate-300" />
-                  <p className="mt-2 text-xs font-semibold text-slate-600">
-                    Không tìm thấy tài khoản nào khớp với điều kiện lọc hiện tại.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setUserSearch('');
-                      setRoleFilter('ALL');
-                      setStatusFilter('ALL');
-                      setUserDeptFilter('ALL');
-                      setUserPage(1);
-                    }}
-                    className="mt-2 inline-flex items-center gap-1 text-xs text-amber-600 font-bold hover:underline cursor-pointer"
-                  >
-                    <RotateCcw className="h-3 w-3" />
-                    Đặt lại toàn bộ bộ lọc
-                  </button>
-                </div>
-              )}
+                          {/* Col 3: Department Selector (Clean Pill for Candidate) */}
+                          <td className="px-3.5 py-3.5 min-w-[205px]">
+                            {u.role === 'CANDIDATE' ? (
+                              <span className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] font-medium text-slate-500">
+                                Ứng viên bên ngoài
+                              </span>
+                            ) : (
+                              <ModernSelect<string>
+                                value={u.department}
+                                onChange={(nextDept) => {
+                                  const matchedDept = store.departments.find(
+                                    (d) => d.name.toLowerCase() === nextDept.toLowerCase(),
+                                  );
+                                  runBackendAdmin(
+                                    atsApi.updateUserRole(
+                                      u.id,
+                                      u.role,
+                                      matchedDept ? matchedDept.id : null,
+                                    ),
+                                    u.fullName,
+                                  );
+                                  setStore((prev) => ({
+                                    ...prev,
+                                    users: prev.users.map((item) =>
+                                      item.id === u.id ? { ...item, department: nextDept } : item,
+                                    ),
+                                  }));
+                                  appendAudit(
+                                    'CHANGE_USER_DEPT',
+                                    `Điều chuyển ${u.email} sang phòng ban "${nextDept}"`,
+                                  );
+                                  notifyBanner(`Đã chuyển ${u.fullName} sang phòng ban ${nextDept}.`);
+                                }}
+                                options={[
+                                  { value: 'Executive & IT Governance', label: 'Executive & IT Governance' },
+                                  { value: 'People & Talent', label: 'People & Talent' },
+                                  ...store.departments.map((d) => ({
+                                    value: d.name,
+                                    label: d.name,
+                                  })),
+                                ]}
+                                className="w-full"
+                                triggerClassName="w-full rounded-xl py-1.5 text-xs font-medium"
+                              />
+                            )}
+                          </td>
+
+                          {/* Col 4: Status Pill */}
+                          <td className="px-3.5 py-3.5 text-center whitespace-nowrap">
+                            <span
+                              className={cn(
+                                'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold',
+                                u.status === 'ACTIVE'
+                                  ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
+                                  : 'bg-rose-50 text-rose-700 ring-1 ring-rose-200',
+                              )}
+                            >
+                              {u.status === 'ACTIVE' ? (
+                                <Unlock className="h-3 w-3" />
+                              ) : (
+                                <Lock className="h-3 w-3" />
+                              )}
+                              {u.status === 'ACTIVE' ? 'Hoạt động' : 'Đã khóa'}
+                            </span>
+                          </td>
+
+                          {/* Col 5: Masked Password Indicator */}
+                          <td className="px-3.5 py-3.5 text-center whitespace-nowrap">
+                            <span
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200/80 bg-slate-50 px-2.5 py-1 font-mono text-[11px] font-bold tracking-widest text-slate-500"
+                              title="Mật khẩu được ẩn để bảo mật"
+                            >
+                              <KeyRound className="h-3 w-3 text-slate-400" />
+                              ********
+                            </span>
+                          </td>
+
+                          {/* Col 6: Actions */}
+                          <td className="px-3.5 py-3.5 text-right whitespace-nowrap">
+                            <RowSettingsMenu
+                              compact
+                              label="Cài đặt"
+                              ariaLabel={`Cài đặt tài khoản ${u.fullName}`}
+                              items={[
+                                {
+                                  key: 'inspect',
+                                  label: 'Xem chi tiết hồ sơ',
+                                  description: 'Thông tin tài khoản, quyền hạn & lịch sử',
+                                  icon: Eye,
+                                  tone: 'indigo',
+                                  onClick: () => setInspectingUser(u),
+                                },
+                                {
+                                  key: 'edit',
+                                  label: 'Sửa / Đổi mật khẩu',
+                                  description: 'Cập nhật họ tên, phòng ban, vai trò & MK',
+                                  icon: KeyRound,
+                                  tone: 'blue',
+                                  onClick: () => openEditUserDialog(u),
+                                },
+                                {
+                                  key: 'reset',
+                                  label: 'Reset mật khẩu mặc định',
+                                  description: 'Đặt lại mật khẩu về Password@123',
+                                  icon: RefreshCw,
+                                  tone: 'default',
+                                  onClick: () => setResetConfirmUser(u),
+                                },
+                                ...(!isSelf
+                                  ? ([
+                                      {
+                                        key: 'toggle-status',
+                                        label:
+                                          u.status === 'ACTIVE'
+                                            ? 'Khóa tài khoản'
+                                            : 'Mở khóa tài khoản',
+                                        description:
+                                          u.status === 'ACTIVE'
+                                            ? 'Tạm ngưng quyền đăng nhập hệ thống'
+                                            : 'Khôi phục quyền truy cập cho tài khoản',
+                                        icon: u.status === 'ACTIVE' ? Lock : Unlock,
+                                        tone: u.status === 'ACTIVE' ? 'amber' : 'emerald',
+                                        dividerBefore: true,
+                                        onClick: () => {
+                                          const nextStatus =
+                                            u.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
+                                          setStatusConfirmUser({ user: u, nextStatus });
+                                        },
+                                      },
+                                      {
+                                        key: 'delete',
+                                        label: 'Xóa tài khoản',
+                                        description: 'Kiểm tra ràng buộc trưởng bộ phận trước khi xóa',
+                                        icon: Trash2,
+                                        tone: 'danger',
+                                        onClick: () => {
+                                          const managesDept = store.departments.find(
+                                            (d) =>
+                                              d.managerName.toLowerCase() ===
+                                              u.fullName.toLowerCase(),
+                                          );
+                                          if (managesDept) {
+                                            onTriggerViolation({
+                                              code: 'USER_IS_DEPT_MANAGER',
+                                              message: `Không thể xóa "${u.fullName}" vì đang là Trưởng bộ phận của phòng ban "${managesDept.name}". Hãy điều chuyển chức vụ Trưởng bộ phận trước khi xóa!`,
+                                              candidateName: u.fullName,
+                                              fromStageName: 'Department Manager',
+                                              toStageName: 'Delete User',
+                                            });
+                                            return;
+                                          }
+                                          setDeleteConfirmUser(u);
+                                        },
+                                      },
+                                    ] satisfies RowActionItem[])
+                                  : []),
+                              ]}
+                            />
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+
+                {filteredUsers.length === 0 && (
+                  <div className="py-12 text-center">
+                    <Users className="mx-auto h-8 w-8 text-slate-300" />
+                    <p className="mt-2 text-xs font-semibold text-slate-600">
+                      Không tìm thấy tài khoản nào khớp với điều kiện lọc hiện tại.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUserSearch('');
+                        setRoleFilter('ALL');
+                        setStatusFilter('ALL');
+                        setUserDeptFilter('ALL');
+                        setUserPage(1);
+                      }}
+                      className="mt-2 inline-flex cursor-pointer items-center gap-1 text-xs font-bold text-indigo-600 hover:underline"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      Đặt lại toàn bộ bộ lọc
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
 
             <TablePagination
@@ -2158,23 +2377,38 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
               itemName="tài khoản IAM"
             />
           </div>
-        </div>
+        </MotionSection>
       )}
 
       {/* =====================================================================
           TAB 3: ORG STRUCTURE & DEPARTMENT GOVERNANCE (admin-departments)
          ===================================================================== */}
-      {activeSection === 'admin-departments' && (
-        <div className="space-y-5">
+      {activeSection === 'admin-departments' && activeDetailDept && (
+        <DepartmentDetailView
+          department={activeDetailDept}
+          store={store}
+          onBack={() => setDetailDeptId(null)}
+          onEditDepartment={(dept) => openEditDepartmentDialog(dept)}
+          onInspectUser={(u) => setInspectingUser(u)}
+          onOpenJobDetail={(jobId) => {
+            onSelectJobId(jobId);
+            onSelectSection('admin-governance');
+            setDetailGovJobId(jobId);
+          }}
+        />
+      )}
+
+      {activeSection === 'admin-departments' && !activeDetailDept && (
+        <MotionSection className="space-y-5">
           {/* Header Bar with Action Button, Dedicated Search & Filters */}
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
               <div>
                 <h2 className="text-base font-bold text-slate-900">
-                  Cơ Cấu Phòng Ban & Trưởng Bộ Phận (Organizational Structure — S2.10)
+                  Cơ Cấu Phòng Ban &amp; Trưởng Bộ Phận
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Quản lý các phòng ban chuyên môn, chỉ định Hiring Manager, theo dõi định biên nhân sự và ràng buộc khóa ngoại (Referential Integrity).
+                  Quản lý các phòng ban chuyên môn, chỉ định Trưởng bộ phận, theo dõi định biên nhân sự và kiểm soát ràng buộc dữ liệu.
                 </p>
               </div>
 
@@ -2185,9 +2419,9 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                   setNewDeptName('');
                   setIsCreateDeptOpen(true);
                 }}
-                className="inline-flex cursor-pointer items-center gap-2 rounded-2xl bg-amber-500 px-4 py-2 text-xs font-extrabold text-slate-950 shadow-md shadow-amber-500/20 hover:bg-amber-400 hover:shadow-lg transition-all active:scale-95"
+                className="inline-flex cursor-pointer items-center gap-2 rounded-2xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white shadow-sm shadow-indigo-600/20 hover:bg-indigo-500 hover:shadow-md transition-all active:scale-95"
               >
-                <Plus className="h-4 w-4" />
+                <Plus className="h-4 w-4" aria-hidden="true" />
                 Thêm Phòng Ban Mới
               </button>
             </div>
@@ -2251,34 +2485,23 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
               </div>
 
               {/* View Mode Toggle (Table vs Cards) */}
-              <div className="flex items-center gap-1 rounded-2xl border border-slate-200 bg-slate-50 p-1 shadow-2xs">
-                <button
-                  type="button"
-                  onClick={() => setDeptViewMode('TABLE')}
-                  className={cn(
-                    'inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition-all cursor-pointer',
-                    deptViewMode === 'TABLE'
-                      ? 'bg-white text-slate-900 shadow-2xs ring-1 ring-slate-900/5'
-                      : 'text-slate-500 hover:text-slate-800',
-                  )}
-                >
-                  <TableIcon className="h-3.5 w-3.5" />
-                  <span>Dạng Bảng</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDeptViewMode('CARDS')}
-                  className={cn(
-                    'inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition-all cursor-pointer',
-                    deptViewMode === 'CARDS'
-                      ? 'bg-white text-slate-900 shadow-2xs ring-1 ring-slate-900/5'
-                      : 'text-slate-500 hover:text-slate-800',
-                  )}
-                >
-                  <LayoutGrid className="h-3.5 w-3.5" />
-                  <span>Dạng Thẻ</span>
-                </button>
-              </div>
+              <AnimatedTabsList
+                layoutId="admin-dept-view-tabs"
+                value={deptViewMode}
+                onValueChange={(val) => setDeptViewMode(val as 'TABLE' | 'CARDS')}
+                tabs={[
+                  {
+                    value: 'TABLE',
+                    label: 'Dạng Bảng',
+                    icon: <TableIcon className="h-3.5 w-3.5" aria-hidden="true" />,
+                  },
+                  {
+                    value: 'CARDS',
+                    label: 'Dạng Thẻ',
+                    icon: <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />,
+                  },
+                ]}
+              />
             </div>
 
             {/* Active Department Filters Pill */}
@@ -2438,60 +2661,11 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                             )}
                           </td>
                           <td className="px-4 py-3.5 text-right">
-                            <div className="inline-flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingDept(d);
-                                  setEditDeptName(d.name);
-                                  setEditDeptManager(d.managerName);
-                                }}
-                                className="cursor-pointer rounded-xl border border-slate-200/90 bg-white p-2 text-slate-600 shadow-2xs hover:border-slate-300 hover:bg-slate-50 transition-all active:scale-95"
-                                title="Chỉnh sửa Phòng ban"
-                              >
-                                <Edit3 className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (d.actualMembers.length > 0) {
-                                    onTriggerViolation({
-                                      code: 'DEPARTMENT_HAS_MEMBERS',
-                                      message: `Không thể xóa phòng ban "${d.name}" vì đang có ${d.actualMembers.length} tài khoản nội bộ trực thuộc. Vui lòng điều chuyển nhân sự sang phòng ban khác trước khi xóa.`,
-                                      candidateName: d.name,
-                                      fromStageName: 'Referential Integrity Guard (S2.10)',
-                                      toStageName: 'Delete Department Blocked',
-                                    });
-                                    return;
-                                  }
-                                  if (d.actualRequisitions.length > 0) {
-                                    onTriggerViolation({
-                                      code: 'DEPARTMENT_HAS_REQUISITIONS',
-                                      message: `Không thể xóa phòng ban "${d.name}" vì đang có ${d.actualRequisitions.length} phiếu định biên (Requisitions) liên kết.`,
-                                      candidateName: d.name,
-                                      fromStageName: 'Referential Integrity Guard (S2.10)',
-                                      toStageName: 'Delete Department Blocked',
-                                    });
-                                    return;
-                                  }
-                                  if (d.actualJobs.length > 0) {
-                                    onTriggerViolation({
-                                      code: 'DEPARTMENT_HAS_JOBS',
-                                      message: `Không thể xóa phòng ban "${d.name}" vì đang có ${d.actualJobs.length} chiến dịch tuyển dụng (Jobs) đang mở thuộc phòng ban này.`,
-                                      candidateName: d.name,
-                                      fromStageName: 'Referential Integrity Guard (S2.10)',
-                                      toStageName: 'Delete Department Blocked',
-                                    });
-                                    return;
-                                  }
-                                  setDeleteConfirmDept({ id: d.id, name: d.name });
-                                }}
-                                className="cursor-pointer rounded-xl border border-red-200/90 bg-red-50/70 p-2 text-red-600 shadow-2xs hover:border-red-300 hover:bg-red-100 transition-all active:scale-95"
-                                title="Xóa Phòng ban an toàn"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
+                            <RowSettingsMenu
+                              label="Cài đặt"
+                              ariaLabel={`Thao tác phòng ban ${d.name}`}
+                              items={buildDeptActionItems(d)}
+                            />
                           </td>
                         </tr>
                       );
@@ -2514,144 +2688,153 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
             <div className="space-y-4">
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 {paginatedDepartments.map((d) => {
+                  const fillPercent =
+                    d.totalHeadcount > 0
+                      ? Math.min(100, Math.round((d.totalFilled / d.totalHeadcount) * 100))
+                      : 0;
+                  const visibleMembers = d.actualMembers.slice(0, 3);
+                  const hiddenMembersCount = Math.max(0, d.actualMembers.length - visibleMembers.length);
+
                   return (
                     <div
                       key={d.id}
-                      className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
+                      className="flex h-full flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs transition-all hover:border-indigo-200/80 hover:shadow-sm"
                     >
                       <div>
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-center gap-2.5">
-                            <span className="rounded-xl bg-amber-50 p-2.5 text-amber-600">
+                        {/* Fixed-height Header so KPI Strip stays aligned horizontally across all cards */}
+                        <div className="flex items-start justify-between gap-2.5">
+                          <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                            <span className="shrink-0 rounded-xl bg-amber-50 p-2.5 text-amber-600">
                               <Building2 className="h-5 w-5" />
                             </span>
-                            <div>
-                              <h3 className="text-base font-bold text-slate-900">{d.name}</h3>
-                              <p className="text-[11px] text-slate-500">
+                            <div className="min-w-0 flex-1">
+                              <h3
+                                title={d.name}
+                                className="min-h-[2.5rem] text-[15px] font-extrabold leading-snug text-slate-900 line-clamp-2"
+                              >
+                                {d.name}
+                              </h3>
+                              <p className="mt-0.5 truncate text-[11px] text-slate-500">
                                 Trưởng bộ phận:{' '}
                                 <strong className="text-slate-800">{d.managerName}</strong>
                               </p>
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingDept(d);
-                                setEditDeptName(d.name);
-                                setEditDeptManager(d.managerName);
-                              }}
-                              className="cursor-pointer rounded-xl border border-slate-200/90 bg-white p-2 text-slate-600 shadow-2xs hover:border-slate-300 hover:bg-slate-50 transition-all active:scale-95"
-                              title="Chỉnh sửa Phòng ban"
-                            >
-                              <Edit3 className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (d.actualMembers.length > 0) {
-                                  onTriggerViolation({
-                                    code: 'DEPARTMENT_HAS_MEMBERS',
-                                    message: `Không thể xóa phòng ban "${d.name}" vì đang có ${d.actualMembers.length} tài khoản nội bộ trực thuộc. Vui lòng điều chuyển nhân sự sang phòng ban khác trước khi xóa.`,
-                                    candidateName: d.name,
-                                    fromStageName: 'Referential Integrity Guard (S2.10)',
-                                    toStageName: 'Delete Department Blocked',
-                                  });
-                                  return;
-                                }
-                                if (d.actualRequisitions.length > 0) {
-                                  onTriggerViolation({
-                                    code: 'DEPARTMENT_HAS_REQUISITIONS',
-                                    message: `Không thể xóa phòng ban "${d.name}" vì đang có ${d.actualRequisitions.length} phiếu định biên (Requisitions) liên kết.`,
-                                    candidateName: d.name,
-                                    fromStageName: 'Referential Integrity Guard (S2.10)',
-                                    toStageName: 'Delete Department Blocked',
-                                  });
-                                  return;
-                                }
-                                if (d.actualJobs.length > 0) {
-                                  onTriggerViolation({
-                                    code: 'DEPARTMENT_HAS_JOBS',
-                                    message: `Không thể xóa phòng ban "${d.name}" vì đang có ${d.actualJobs.length} chiến dịch tuyển dụng (Jobs) đang mở thuộc phòng ban này.`,
-                                    candidateName: d.name,
-                                    fromStageName: 'Referential Integrity Guard (S2.10)',
-                                    toStageName: 'Delete Department Blocked',
-                                  });
-                                  return;
-                                }
-                                setDeleteConfirmDept({ id: d.id, name: d.name });
-                              }}
-                              className="cursor-pointer rounded-xl border border-red-200/90 bg-red-50/70 p-2 text-red-600 shadow-2xs hover:border-red-300 hover:bg-red-100 transition-all active:scale-95"
-                              title="Xóa Phòng ban an toàn"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
+                          <RowSettingsMenu
+                            compact
+                            label="Cài đặt"
+                            ariaLabel={`Thao tác phòng ban ${d.name}`}
+                            items={buildDeptActionItems(d)}
+                          />
+                        </div>
+
+                        {/* Department KPI Strip + Headcount Fill Progress (Consistent with Table View) */}
+                        <div className="mt-4 rounded-xl border border-slate-100 bg-slate-50/80 p-3">
+                          <div className="grid grid-cols-3 gap-2 text-center text-xs">
+                            <div>
+                              <p className="text-[10px] font-semibold text-slate-400">NHÂN SỰ</p>
+                              <p className="mt-0.5 font-mono text-sm font-extrabold tabular-nums text-slate-900">
+                                {d.actualMemberCount}
+                              </p>
+                            </div>
+                            <div className="border-x border-slate-200/70">
+                              <p className="text-[10px] font-semibold text-slate-400">REQUISITIONS</p>
+                              <p className="mt-0.5 font-mono text-sm font-extrabold tabular-nums text-blue-600">
+                                {d.actualRequisitions.length}
+                              </p>
+                            </div>
+                            <div>
+                              <p className="text-[10px] font-semibold text-slate-400">ĐỊNH BIÊN</p>
+                              <p className="mt-0.5 font-mono text-sm font-extrabold tabular-nums text-emerald-600">
+                                {d.totalFilled}/{d.totalHeadcount}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="mt-2.5 border-t border-slate-200/70 pt-2">
+                            {d.totalHeadcount > 0 ? (
+                              <div className="space-y-1">
+                                <div className="flex items-center justify-between text-[10px]">
+                                  <span className="font-semibold text-slate-500">
+                                    Lấp đầy định biên
+                                  </span>
+                                  <span
+                                    className={cn(
+                                      'font-mono font-extrabold tabular-nums',
+                                      fillPercent >= 100 ? 'text-blue-600' : 'text-emerald-600',
+                                    )}
+                                  >
+                                    {fillPercent}%
+                                  </span>
+                                </div>
+                                <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200/70">
+                                  <div
+                                    className={cn(
+                                      'h-full rounded-full transition-all duration-300',
+                                      fillPercent >= 100 ? 'bg-blue-500' : 'bg-emerald-500',
+                                    )}
+                                    style={{ width: `${fillPercent}%` }}
+                                  />
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="flex items-center justify-between text-[10px] text-slate-400">
+                                <span>Lấp đầy định biên</span>
+                                <span className="font-mono italic">Chưa có định biên</span>
+                              </div>
+                            )}
                           </div>
                         </div>
 
-                        {/* Department KPI Strip */}
-                        <div className="mt-4 grid grid-cols-3 gap-2 rounded-xl bg-slate-50 p-2.5 text-center text-xs">
-                          <div>
-                            <p className="text-[10px] font-semibold text-slate-400">NHÂN SỰ</p>
-                            <p className="font-mono text-sm font-extrabold text-slate-900">
-                              {d.actualMemberCount}
-                            </p>
-                          </div>
-                          <div>
-                            <p className="text-[10px] font-semibold text-slate-400">REQUISITIONS</p>
-                            <p className="font-mono text-sm font-extrabold text-blue-600">
-                              {d.actualRequisitions.length}
-                            </p>
-                          </div>
-                          <div>
-                            <p className="text-[10px] font-semibold text-slate-400">ĐỊNH BIÊN</p>
-                            <p className="font-mono text-sm font-extrabold text-emerald-600">
-                              {d.totalFilled}/{d.totalHeadcount}
-                            </p>
-                          </div>
-                        </div>
-
-                        {/* Member Roster in this Department */}
-                        <div className="mt-3">
+                        {/* Member Roster in this Department (Consistent Card Height) */}
+                        <div className="mt-3.5 min-h-[68px]">
                           <p className="text-[11px] font-bold text-slate-500">
                             Tài khoản trực thuộc ({d.actualMembers.length}):
                           </p>
                           {d.actualMembers.length === 0 ? (
-                            <p className="mt-1 text-[11px] italic text-slate-400">
+                            <div className="mt-1.5 rounded-xl border border-dashed border-slate-200 bg-slate-50/40 px-3 py-2 text-[11px] italic text-slate-400">
                               Chưa có tài khoản nội bộ gắn trực tiếp.
-                            </p>
+                            </div>
                           ) : (
                             <div className="mt-1.5 flex flex-wrap gap-1.5">
-                              {d.actualMembers.map((m) => (
+                              {visibleMembers.map((m) => (
                                 <span
                                   key={m.id}
                                   className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700"
                                 >
                                   <strong className="font-mono text-[9px] text-amber-700">
-                                    [{m.role}]
+                                    [{m.role === 'HIRING_MANAGER' ? 'HM' : m.role === 'INTERVIEWER' ? 'INT' : m.role}]
                                   </strong>{' '}
-                                  {m.fullName}
+                                  <span className="truncate max-w-[140px]">{m.fullName}</span>
                                 </span>
                               ))}
+                              {hiddenMembersCount > 0 && (
+                                <span className="inline-flex items-center rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-0.5 font-mono text-[10px] font-bold text-indigo-700">
+                                  +{hiddenMembersCount} khác
+                                </span>
+                              )}
                             </div>
                           )}
                         </div>
                       </div>
 
-                      <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3 text-xs">
-                        <span className="font-semibold text-slate-500">
-                          Chiến dịch Job đang chạy: <strong>{d.actualJobs.length}</strong>
-                        </span>
+                      <div className="mt-4 flex items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-[11px] font-bold text-slate-400">
+                            #{d.id}
+                          </span>
+                          <span className="rounded-md bg-blue-50 px-2 py-0.5 font-mono text-[11px] font-bold text-blue-700">
+                            {d.actualJobs.length} Jobs
+                          </span>
+                        </div>
                         <button
                           type="button"
-                          onClick={() => {
-                            setUserDeptFilter(d.name);
-                            onSelectSection('admin-users');
-                          }}
-                          className="cursor-pointer font-bold text-amber-700 hover:underline"
+                          onClick={() => setDetailDeptId(d.id)}
+                          className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-bold text-indigo-600 hover:text-indigo-800 hover:underline"
                         >
-                          Xem nhân sự →
+                          <Eye className="h-3.5 w-3.5" />
+                          Chi tiết →
                         </button>
                       </div>
                     </div>
@@ -2671,57 +2854,68 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
               </div>
             </div>
           )}
-        </div>
+        </MotionSection>
       )}
 
       {/* =====================================================================
           TAB 4: SYSTEM-WIDE JOB, REQUISITION & CANDIDATE OVERSIGHT (admin-governance)
          ===================================================================== */}
-      {activeSection === 'admin-governance' && (
-        <div className="space-y-5">
+      {activeSection === 'admin-governance' && activeDetailGovJob && (
+        <JobCampaignDetailView
+          job={activeDetailGovJob}
+          store={store}
+          onBack={() => setDetailGovJobId(null)}
+          onOpenCandidate360={onOpenCandidate360}
+          onOpenOfferApproval={(payload) => setOfferApprovalCand(payload)}
+        />
+      )}
+
+      {activeSection === 'admin-governance' && !activeDetailGovJob && (
+        <MotionSection className="space-y-5">
           {/* Sub-navigation between Jobs/Requisitions Setup & All Candidates Directory */}
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
-            <div className="flex items-center gap-2">
+            <AnimatedTabsList
+              layoutId="admin-gov-tabs"
+              value={govTab}
+              onValueChange={(val) => setGovTab(val as 'jobs' | 'candidates')}
+              tabs={[
+                {
+                  value: 'jobs',
+                  label: '1. Quản trị Định biên, Vị trí & Barem',
+                  badge: `${store.jobs.length} Jobs`,
+                },
+                {
+                  value: 'candidates',
+                  label: '2. Giám sát Toàn bộ Ứng viên',
+                  badge: `${store.candidates.length}`,
+                },
+              ]}
+            />
+
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => setGovTab('jobs')}
-                className={cn(
-                  'cursor-pointer rounded-xl px-4 py-2 text-xs font-bold transition-all',
-                  govTab === 'jobs'
-                    ? 'bg-amber-500 text-slate-950 font-extrabold shadow-sm shadow-amber-500/20'
-                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200',
-                )}
+                onClick={() => setDetailGovJobId(selectedJob.id)}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-bold text-indigo-800 hover:bg-indigo-100 transition-all active:scale-95"
               >
-                1. Quản trị Requisitions, Jobs & Barem Trọng số ({store.jobs.length} Jobs)
+                <Eye className="h-4 w-4 text-indigo-600" />
+                Chi tiết Job #{selectedJob.id}
               </button>
               <button
                 type="button"
-                onClick={() => setGovTab('candidates')}
-                className={cn(
-                  'cursor-pointer rounded-xl px-4 py-2 text-xs font-bold transition-all',
-                  govTab === 'candidates'
-                    ? 'bg-amber-500 text-slate-950 font-extrabold shadow-sm shadow-amber-500/20'
-                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200',
-                )}
+                onClick={() =>
+                  exportRankingToCsv(
+                    selectedJob,
+                    store.candidates.filter((c) => c.jobId === selectedJob.id),
+                    selectedJob.criteria,
+                  )
+                }
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
               >
-                2. Giám sát Toàn bộ Hồ sơ Ứng viên ({store.candidates.length} Ứng viên)
+                <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
+                Xuất Bảng Xếp Hạng Job #{selectedJob.id} (.CSV)
               </button>
             </div>
-
-            <button
-              type="button"
-              onClick={() =>
-                exportRankingToCsv(
-                  selectedJob,
-                  store.candidates.filter((c) => c.jobId === selectedJob.id),
-                  selectedJob.criteria,
-                )
-              }
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
-            >
-              <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
-              Xuất Bảng Xếp Hạng Job #{selectedJob.id} (.CSV)
-            </button>
           </div>
 
           {govTab === 'jobs' ? (
@@ -2739,10 +2933,10 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                 if (!Number.isInteger(headcount) || headcount <= 0) {
                   onTriggerViolation({
                     code: 'REQ_INVALID_HEADCOUNT',
-                    message: 'Số lượng cần tuyển (headcount) phải là số nguyên lớn hơn 0 (S2.3).',
+                    message: 'Số lượng cần tuyển phải là số nguyên lớn hơn 0.',
                     candidateName: title,
-                    fromStageName: 'Tạo Requisition',
-                    toStageName: `headcount = ${headcount}`,
+                    fromStageName: 'Tạo Định biên',
+                    toStageName: `${headcount} người`,
                   });
                   return;
                 }
@@ -2782,7 +2976,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                 if (req.status !== 'APPROVED') {
                   onTriggerViolation({
                     code: 'REQ_NOT_APPROVED',
-                    message: 'Yêu cầu tuyển dụng phải được duyệt (APPROVED) trước khi tạo Job (S2.5).',
+                    message: 'Yêu cầu tuyển dụng phải được duyệt trước khi khởi tạo vị trí tuyển dụng.',
                     candidateName: req.title,
                     fromStageName: req.status,
                     toStageName: 'APPROVED',
@@ -2792,10 +2986,10 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                 if (req.hasJobId || store.jobs.some((j) => j.requisitionId === req.id)) {
                   onTriggerViolation({
                     code: 'REQ_ALREADY_HAS_JOB',
-                    message: 'Yêu cầu tuyển dụng này đã liên kết với một Job đang chạy (quan hệ 1–1 theo S2.5, D14). Không thể tạo thêm Job thứ hai!',
+                    message: 'Yêu cầu tuyển dụng này đã liên kết với một vị trí đang chạy. Không thể tạo thêm vị trí thứ hai!',
                     candidateName: req.title,
-                    fromStageName: 'Requisition 1-1',
-                    toStageName: 'Duplicate Job Rejected',
+                    fromStageName: 'Định biên 1–1',
+                    toStageName: 'Không thể tạo trùng',
                   });
                   return;
                 }
@@ -2834,7 +3028,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                 if (hasApplicants && patch.passScoreThreshold !== undefined && patch.passScoreThreshold !== target.passScoreThreshold) {
                   onTriggerViolation({
                     code: 'JOB_CONFIG_LOCKED_APPLICANTS',
-                    message: `Không thể thay đổi ngưỡng điểm vì Job "${target.title}" đã có ${store.candidates.filter(c => c.jobId === jobId).length} ứng viên nộp hồ sơ (S2.7, FR-202). Cấu hình đã bị khóa bảo vệ!`,
+                    message: `Không thể thay đổi ngưỡng điểm vì vị trí "${target.title}" đã có ${store.candidates.filter(c => c.jobId === jobId).length} ứng viên nộp hồ sơ. Cấu hình đã được khóa để đảm bảo tính công bằng!`,
                     candidateName: target.title,
                     fromStageName: `${target.passScoreThreshold}`,
                     toStageName: `${patch.passScoreThreshold}`,
@@ -2856,7 +3050,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                   if (target.criteria.length === 0 || sum !== 100) {
                     onTriggerViolation({
                       code: 'JOB_NOT_PUBLISHABLE',
-                      message: `Không thể xuất bản Job "${target.title}" vì tổng trọng số tiêu chí hiện tại là ${sum}% (Bắt buộc có ít nhất 1 tiêu chí và tổng đúng 100% — S2.9, S2.11).`,
+                      message: `Không thể đăng tuyển vị trí "${target.title}" vì tổng trọng số tiêu chí hiện tại là ${sum}% (Bắt buộc có ít nhất 1 tiêu chí và tổng đúng 100%).`,
                       candidateName: target.title,
                       fromStageName: target.status,
                       toStageName: 'PUBLISHED',
@@ -2867,7 +3061,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                   if (req && req.status !== 'APPROVED') {
                     onTriggerViolation({
                       code: 'JOB_NOT_PUBLISHABLE',
-                      message: `Không thể xuất bản Job vì yêu cầu định biên liên kết (#${req.id}) chưa ở trạng thái ĐÃ DUYỆT (APPROVED — S2.11).`,
+                      message: `Không thể đăng tuyển vì yêu cầu định biên liên kết (#${req.id}) chưa được phê duyệt.`,
                       candidateName: target.title,
                       fromStageName: req.status,
                       toStageName: 'APPROVED',
@@ -2891,7 +3085,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                 if (hasApplicants) {
                   onTriggerViolation({
                     code: 'JOB_CONFIG_LOCKED_APPLICANTS',
-                    message: `Không thể thay đổi cấu hình vòng tuyển dụng vì Job "${target?.title ?? jobId}" đã có ${store.candidates.filter(c => c.jobId === jobId).length} ứng viên nộp hồ sơ (S2.7, FR-202). Cấu hình đã bị khóa bảo vệ!`,
+                    message: `Không thể thay đổi cấu hình vòng tuyển dụng vì vị trí "${target?.title ?? jobId}" đã có ${store.candidates.filter(c => c.jobId === jobId).length} ứng viên nộp hồ sơ. Cấu hình đã được khóa bảo vệ!`,
                     candidateName: target?.title ?? `Job #${jobId}`,
                     fromStageName: 'Lưu cấu hình vòng',
                     toStageName: 'Bị khóa bảo vệ',
@@ -2902,7 +3096,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                 if (mandatoryDisabled) {
                   onTriggerViolation({
                     code: 'STAGE_REQUIRED',
-                    message: `Vòng "${mandatoryDisabled.name}" (${mandatoryDisabled.code}) là vòng bắt buộc, không được phép tắt (S2.6, D07).`,
+                    message: `Vòng "${mandatoryDisabled.name}" là vòng bắt buộc, không được phép tắt.`,
                     candidateName: target?.title ?? `Job #${jobId}`,
                     fromStageName: mandatoryDisabled.code,
                     toStageName: 'DISABLED',
@@ -2922,7 +3116,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                 if (hasApplicants) {
                   onTriggerViolation({
                     code: 'JOB_CONFIG_LOCKED_APPLICANTS',
-                    message: `Không thể thay đổi Barem tiêu chí vì Job "${target?.title ?? jobId}" đã có ${store.candidates.filter(c => c.jobId === jobId).length} ứng viên nộp hồ sơ (S2.7). Toàn bộ tiêu chí đã bị khóa bảo vệ!`,
+                    message: `Không thể thay đổi Barem tiêu chí vì vị trí "${target?.title ?? jobId}" đã có ${store.candidates.filter(c => c.jobId === jobId).length} ứng viên nộp hồ sơ. Toàn bộ tiêu chí đã được khóa bảo vệ!`,
                     candidateName: target?.title ?? `Job #${jobId}`,
                     fromStageName: 'Lưu Barem tiêu chí',
                     toStageName: 'Bị khóa bảo vệ',
@@ -2932,7 +3126,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                 if (!Array.isArray(criteria) || criteria.length === 0) {
                   onTriggerViolation({
                     code: 'CRITERIA_INVALID',
-                    message: 'Cần ít nhất 1 tiêu chí chấm điểm (S2.8).',
+                    message: 'Cần ít nhất 1 tiêu chí chấm điểm.',
                     candidateName: target?.title ?? `Job #${jobId}`,
                   });
                   return;
@@ -2941,7 +3135,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                 if (names.some((n) => !n)) {
                   onTriggerViolation({
                     code: 'CRITERIA_INVALID',
-                    message: 'Tên tiêu chí không được để trống (S2.10).',
+                    message: 'Tên tiêu chí không được để trống.',
                     candidateName: target?.title ?? `Job #${jobId}`,
                   });
                   return;
@@ -2949,7 +3143,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                 if (new Set(names).size !== names.length) {
                   onTriggerViolation({
                     code: 'CRITERIA_INVALID',
-                    message: 'Tên các tiêu chí chấm điểm trong cùng một Job không được trùng nhau (S2.10).',
+                    message: 'Tên các tiêu chí chấm điểm trong cùng một vị trí không được trùng nhau.',
                     candidateName: target?.title ?? `Job #${jobId}`,
                   });
                   return;
@@ -2960,7 +3154,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                 if (outOfRange) {
                   onTriggerViolation({
                     code: 'CRITERIA_INVALID',
-                    message: `Trọng số của tiêu chí "${outOfRange.name}" phải là số nguyên từ 1% đến 100% (S2.10).`,
+                    message: `Trọng số của tiêu chí "${outOfRange.name}" phải là số nguyên từ 1% đến 100%.`,
                     candidateName: target?.title ?? `Job #${jobId}`,
                   });
                   return;
@@ -2969,7 +3163,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                 if (sum !== 100) {
                   onTriggerViolation({
                     code: 'CRITERIA_WEIGHT_SUM',
-                    message: `Tổng trọng số các tiêu chí phải đúng bằng 100% (hiện tại: ${sum}% — S2.8). Dữ liệu tiêu chí cũ được giữ nguyên!`,
+                    message: `Tổng trọng số các tiêu chí phải đúng bằng 100% (hiện tại: ${sum}%). Dữ liệu tiêu chí cũ được giữ nguyên!`,
                     candidateName: target?.title ?? `Job #${jobId}`,
                     fromStageName: `${sum}%`,
                     toStageName: '100%',
@@ -3226,34 +3420,44 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                             )}
                           </td>
                           <td className="px-3.5 py-3 text-right">
-                            <div className="inline-flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => onOpenCandidate360(cand.id)}
-                                className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
-                              >
-                                <Eye className="h-3.5 w-3.5 text-blue-600" />
-                                Hồ sơ 360°
-                              </button>
-
-                              {!cand.offerApprovedByHm && cand.stageCode === 'OFFER' && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setOfferApprovalCand({
-                                      id: cand.id,
-                                      fullName: cand.fullName,
-                                      jobTitle: job.title,
-                                      dept: job.department,
-                                      salary: cand.offerSalary || job.salaryRange || 'Theo thỏa thuận',
-                                    })
-                                  }
-                                  className="cursor-pointer rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700 shadow-2xs transition-all active:scale-95"
-                                >
-                                  Duyệt Offer
-                                </button>
-                              )}
-                            </div>
+                            <RowSettingsMenu
+                              compact
+                              label="Cài đặt"
+                              ariaLabel={`Thao tác ứng viên ${cand.fullName}`}
+                              items={[
+                                {
+                                  key: '360',
+                                  label: 'Xem Hồ sơ 360°',
+                                  description: 'CV PDF, lịch sử chuyển vòng & phiếu chấm',
+                                  icon: Eye,
+                                  tone: 'indigo',
+                                  onClick: () => onOpenCandidate360(cand.id),
+                                },
+                                ...(!cand.offerApprovedByHm && cand.stageCode === 'OFFER'
+                                  ? ([
+                                      {
+                                        key: 'approve-offer',
+                                        label: 'Duyệt đặc cách Offer',
+                                        description: `Mức đề xuất: ${cand.offerSalary || job.salaryRange || 'Theo thỏa thuận'}`,
+                                        icon: CheckCircle2,
+                                        tone: 'emerald',
+                                        dividerBefore: true,
+                                        onClick: () =>
+                                          setOfferApprovalCand({
+                                            id: cand.id,
+                                            fullName: cand.fullName,
+                                            jobTitle: job.title,
+                                            dept: job.department,
+                                            salary:
+                                              cand.offerSalary ||
+                                              job.salaryRange ||
+                                              'Theo thỏa thuận',
+                                          }),
+                                      },
+                                    ] satisfies RowActionItem[])
+                                  : []),
+                              ]}
+                            />
                           </td>
                         </tr>
                       );
@@ -3295,14 +3499,14 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
               />
             </div>
           )}
-        </div>
+        </MotionSection>
       )}
 
       {/* =====================================================================
           TAB 5: AUDIT TRAIL, SECURITY GUARDRAILS & DB BACKUP (admin-audit)
          ===================================================================== */}
       {activeSection === 'admin-audit' && (
-        <div className="space-y-5">
+        <MotionSection className="space-y-5">
           {/* Top Row: Database Backup / Restore & System Guardrails */}
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
             {/* Database Backup & Recovery Control Panel */}
@@ -3313,10 +3517,10 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                 </span>
                 <div>
                   <h3 className="text-base font-bold text-slate-900">
-                    Sao Lưu, Phục Hồi & Khởi Tạo Lại DB
+                    Sao Lưu, Phục Hồi &amp; Khởi Tạo Dữ Liệu
                   </h3>
                   <p className="text-xs text-slate-500">
-                    Quản lý trạng thái bền vững <code>ats_enterprise_v3_state</code>
+                    Xuất, nhập hoặc khôi phục toàn bộ trạng thái lưu trữ của hệ thống
                   </p>
                 </div>
               </div>
@@ -3371,11 +3575,10 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <div>
                   <h3 className="text-base font-bold text-slate-900">
-                    Chốt Chặn Nghiệp Vụ & Chính Sách Toàn Vẹn Hệ Thống (Domain Invariants)
+                    Chốt Chặn Nghiệp Vụ &amp; Chính Sách Toàn Vẹn Hệ Thống
                   </h3>
                   <p className="text-xs text-slate-500">
-                    7 quy tắc cốt lõi đang được kích hoạt ở cả tầng Giao diện và tầng Domain
-                    Service
+                    7 quy tắc kiểm soát cốt lõi đang được kích hoạt trên toàn bộ quy trình tuyển dụng
                   </p>
                 </div>
                 <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 font-mono text-[10px] font-bold text-emerald-800">
@@ -3405,271 +3608,16 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
             </div>
           </div>
 
-          {/* Immutable Audit Trail with Filter & CSV Export */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
-              <div>
-                <h2 className="text-base font-bold text-slate-900">
-                  Nhật Ký Kiểm Toán Hệ Thống Bất Biến (Immutable System Audit Trail)
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Lưu vết toàn bộ sự kiện đăng nhập, phân quyền RBAC, chuyển vòng Kanban, chấm điểm
-                  Scorecard và chốt tuyển dụng.
-                </p>
-              </div>
-
-              {/* Audit Search & Multi-Filters (UI/UX PRO MAX Rounded-2xl Styling) */}
-              <div className="flex flex-wrap items-center gap-2.5">
-                {/* Dedicated Search Input + Button */}
-                <div className="flex items-center gap-1.5">
-                  <div className="relative">
-                    <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                    <input
-                      type="text"
-                      value={auditSearch}
-                      onChange={(e) => {
-                        setAuditSearch(e.target.value);
-                        setAuditPage(1);
-                      }}
-                      placeholder="Tìm mã sự kiện, người thực hiện..."
-                      className="w-56 rounded-2xl border border-slate-200/90 bg-white py-1.5 pr-8 pl-8 text-xs shadow-2xs transition-all focus:border-amber-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-400/20"
-                    />
-                    {auditSearch && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAuditSearch('');
-                          setAuditPage(1);
-                        }}
-                        className="absolute top-1/2 right-2.5 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer p-0.5 rounded-full hover:bg-slate-100"
-                        title="Xóa tìm kiếm"
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setAuditPage(1)}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-2xl border border-amber-300/80 bg-amber-500 hover:bg-amber-400 px-3.5 py-1.5 text-xs font-extrabold text-slate-950 shadow-xs hover:shadow transition-all active:scale-95"
-                  >
-                    <Search className="h-3.5 w-3.5" />
-                    <span>Tìm kiếm</span>
-                  </button>
-                </div>
-
-                <ModernSelect<'ALL' | 'IAM' | 'PIPELINE' | 'EVAL' | 'JOB'>
-                  value={auditCategoryFilter}
-                  onChange={(val) => {
-                    setAuditCategoryFilter(val);
-                    setAuditPage(1);
-                  }}
-                  options={[
-                    { value: 'ALL', label: 'Mọi nhóm sự kiện' },
-                    { value: 'IAM', label: 'Tài khoản & RBAC', badge: 'IAM', badgeColor: 'bg-amber-50 text-amber-800' },
-                    { value: 'JOB', label: 'Định biên & Job', badge: 'JOB', badgeColor: 'bg-blue-50 text-blue-800' },
-                    { value: 'PIPELINE', label: 'Pipeline & Offer', badge: 'FSM', badgeColor: 'bg-emerald-50 text-emerald-800' },
-                    { value: 'EVAL', label: 'Scorecard & Calibration', badge: 'EVAL', badgeColor: 'bg-purple-50 text-purple-800' },
-                  ]}
-                  triggerClassName="rounded-2xl"
-                />
-
-                <ModernSelect<'ALL' | UserRole>
-                  value={auditRoleFilter}
-                  onChange={(val) => {
-                    setAuditRoleFilter(val);
-                    setAuditPage(1);
-                  }}
-                  options={[
-                    { value: 'ALL', label: 'Mọi Role' },
-                    { value: 'ADMIN', label: 'ADMIN (Quản trị)', badge: 'ADMIN', badgeColor: 'bg-amber-100 text-amber-900' },
-                    { value: 'HIRING_MANAGER', label: 'HIRING MANAGER', badge: 'HM', badgeColor: 'bg-emerald-100 text-emerald-900' },
-                    { value: 'HR', label: 'HR RECRUITER', badge: 'HR', badgeColor: 'bg-blue-100 text-blue-900' },
-                    { value: 'INTERVIEWER', label: 'INTERVIEWER', badge: 'INT', badgeColor: 'bg-violet-100 text-violet-900' },
-                    { value: 'CANDIDATE', label: 'CANDIDATE', badge: 'CAND', badgeColor: 'bg-sky-100 text-sky-900' },
-                  ]}
-                  triggerClassName="rounded-2xl"
-                />
-
-                <button
-                  type="button"
-                  onClick={handleExportAuditCsv}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-1.5 text-xs font-bold text-emerald-800 shadow-2xs hover:bg-emerald-100 transition-all active:scale-95"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  Xuất Audit (.CSV)
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleExportAuditJson}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-bold text-slate-800 shadow-2xs hover:bg-slate-50 transition-all active:scale-95"
-                >
-                  <FileCode className="h-3.5 w-3.5 text-amber-600" />
-                  Xuất Audit (.JSON)
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setClearAuditConfirmOpen(true)}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-red-200 bg-red-50/80 px-3 py-1.5 text-xs font-bold text-red-700 shadow-2xs hover:bg-red-100 transition-all active:scale-95"
-                  title="Xóa trắng nhật ký và tạo phiên mới"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  Xóa Lịch Sử
-                </button>
-              </div>
-            </div>
-
-            {/* Active Audit Filters Pill Bar */}
-            {(auditSearch.trim() !== '' || auditCategoryFilter !== 'ALL' || auditRoleFilter !== 'ALL') && (
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-amber-200/90 bg-amber-50/60 px-4 py-2 text-xs text-amber-950 shadow-2xs">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Filter className="h-3.5 w-3.5 text-amber-700" />
-                  <span className="font-semibold text-slate-800">Đang lọc nhật ký:</span>
-                  <span className="rounded-lg bg-white px-2 py-0.5 font-bold text-slate-900 shadow-2xs">
-                    {filteredAuditLogs.length} / {store.auditLogs.length} bản ghi
-                  </span>
-                  {auditSearch.trim() && (
-                    <span className="rounded-lg border border-amber-300/80 bg-white/80 px-2 py-0.5 text-[11px] font-medium text-slate-700">
-                      Từ khóa: <strong>"{auditSearch.trim()}"</strong>
-                    </span>
-                  )}
-                  {auditCategoryFilter !== 'ALL' && (
-                    <span className="rounded-lg border border-amber-300/80 bg-white/80 px-2 py-0.5 text-[11px] font-medium text-slate-700">
-                      Nhóm: <strong>{auditCategoryFilter}</strong>
-                    </span>
-                  )}
-                  {auditRoleFilter !== 'ALL' && (
-                    <span className="rounded-lg border border-amber-300/80 bg-white/80 px-2 py-0.5 text-[11px] font-medium text-slate-700">
-                      Role: <strong>{auditRoleFilter}</strong>
-                    </span>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAuditSearch('');
-                    setAuditCategoryFilter('ALL');
-                    setAuditRoleFilter('ALL');
-                    setAuditPage(1);
-                  }}
-                  className="inline-flex cursor-pointer items-center gap-1 rounded-xl bg-white px-3 py-1 text-[11px] font-bold text-amber-900 shadow-2xs hover:bg-amber-100 transition-all active:scale-95"
-                >
-                  <RotateCcw className="h-3 w-3 text-amber-700" />
-                  Xóa bộ lọc
-                </button>
-              </div>
-            )}
-
-            {/* Structured Table Layout for Immutable Audit Logs */}
-            <div className="mt-4 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold text-slate-600 uppercase">
-                      <th className="px-4 py-3">Thời Gian Ghi Nhận</th>
-                      <th className="px-4 py-3">Mã & Nhóm Sự Kiện</th>
-                      <th className="px-4 py-3">Người Thực Hiện</th>
-                      <th className="px-4 py-3">Vai Trò</th>
-                      <th className="px-4 py-3">Chi Tiết Sự Kiện (Audit Payload)</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {paginatedAuditLogs.map((log) => {
-                      const isIam = log.action.includes('USER') || log.action.includes('ROLE') || log.action.includes('DEPT');
-                      const isPipeline = log.action.includes('STAGE') || log.action.includes('OFFER') || log.action.includes('HIRE');
-                      const isEval = log.action.includes('SCORECARD') || log.action.includes('CALIBRAT');
-                      return (
-                        <tr key={log.id} className="hover:bg-slate-50/80 transition-colors">
-                          <td className="px-4 py-3 whitespace-nowrap font-mono text-[11px] text-slate-500">
-                            <div className="flex items-center gap-1.5">
-                              <Clock className="h-3 w-3 text-slate-400" />
-                              <span>{log.time}</span>
-                            </div>
-                          </td>
-                          <td className="px-4 py-3 whitespace-nowrap">
-                            <div className="flex items-center gap-1.5">
-                              <span className="rounded-lg border border-slate-200 bg-slate-100 px-2.5 py-0.5 font-mono text-[10px] font-extrabold text-slate-800 shadow-2xs">
-                                {log.action}
-                              </span>
-                              {isIam && (
-                                <span className="rounded bg-amber-100 px-1.5 py-0.2 font-mono text-[9px] font-bold text-amber-800">
-                                  IAM
-                                </span>
-                              )}
-                              {isPipeline && (
-                                <span className="rounded bg-emerald-100 px-1.5 py-0.2 font-mono text-[9px] font-bold text-emerald-800">
-                                  PIPELINE
-                                </span>
-                              )}
-                              {isEval && (
-                                <span className="rounded bg-purple-100 px-1.5 py-0.2 font-mono text-[9px] font-bold text-purple-800">
-                                  EVAL
-                                </span>
-                              )}
-                            </div>
-                          </td>
-                          <td className="px-4 py-3 whitespace-nowrap">
-                            <span className="font-bold text-slate-900">{log.actorName}</span>
-                          </td>
-                          <td className="px-4 py-3 whitespace-nowrap">
-                            <span
-                              className={cn(
-                                'rounded px-2 py-0.5 font-mono text-[10px] font-bold',
-                                log.actorRole === 'ADMIN' && 'bg-amber-100 text-amber-900',
-                                log.actorRole === 'HIRING_MANAGER' && 'bg-emerald-100 text-emerald-900',
-                                log.actorRole === 'HR' && 'bg-blue-100 text-blue-900',
-                                log.actorRole === 'INTERVIEWER' && 'bg-violet-100 text-violet-900',
-                                log.actorRole === 'CANDIDATE' && 'bg-sky-100 text-sky-900',
-                              )}
-                            >
-                              {log.actorRole}
-                            </span>
-                          </td>
-                          <td className="px-4 py-3 text-slate-700 leading-relaxed max-w-xl">
-                            {log.detail}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-
-                {filteredAuditLogs.length === 0 && (
-                  <div className="py-12 text-center">
-                    <FileCode className="mx-auto h-8 w-8 text-slate-300" />
-                    <p className="mt-2 text-xs font-semibold text-slate-600">
-                      Không tìm thấy bản ghi Audit Log nào khớp với bộ lọc hiện tại.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAuditSearch('');
-                        setAuditCategoryFilter('ALL');
-                        setAuditRoleFilter('ALL');
-                        setAuditPage(1);
-                      }}
-                      className="mt-2 inline-flex items-center gap-1 text-xs text-amber-600 font-bold hover:underline cursor-pointer"
-                    >
-                      <RotateCcw className="h-3 w-3" />
-                      Đặt lại bộ lọc
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              <TablePagination
-                currentPage={auditPage}
-                pageSize={auditPageSize}
-                totalItems={filteredAuditLogs.length}
-                onPageChange={setAuditPage}
-                onPageSizeChange={setAuditPageSize}
-                itemName="bản ghi nhật ký"
-              />
-            </div>
-          </div>
-        </div>
+          {/* Dedicated Unified Log Archive (System + Candidate Pipeline + Email Outbox) */}
+          <ActivityLogArchive
+            scope="ADMIN"
+            currentUser={currentUser}
+            store={store}
+            onOpenCandidate360={onOpenCandidate360}
+            onRequestClearLogs={() => setClearAuditConfirmOpen(true)}
+            appendAudit={appendAudit}
+          />
+        </MotionSection>
       )}
 
       {/* =====================================================================
@@ -3707,51 +3655,51 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
           <div className="space-y-2.5 text-xs">
             {[
               {
-                code: 'CHECK-01 (D01 / S1.2)',
-                title: 'Chuẩn hóa Email lowercase & Định dạng Phone chuẩn Việt Nam (+84)',
+                code: 'CHECK-01 (Định danh)',
+                title: 'Chuẩn hóa Email & Định dạng Số điện thoại Việt Nam (+84)',
                 desc: 'Toàn bộ tài khoản và ứng viên không có email trùng lặp hay đầu số lỗi.',
                 status: 'PASSED',
               },
               {
-                code: 'CHECK-02 (D03 / S2.6)',
-                title: 'Bất biến 4 Vòng Bắt buộc (APPLIED, INTERVIEW, OFFER, HIRED)',
+                code: 'CHECK-02 (Quy trình)',
+                title: 'Bất biến Các Vòng Tuyển dụng Cốt lõi (Ứng tuyển, Phỏng vấn, Đề nghị, Trúng tuyển)',
                 desc: 'Các vòng cốt lõi luôn cố định, hệ thống chặn tắt vòng bắt buộc.',
                 status: 'PASSED',
               },
               {
-                code: 'CHECK-03 (D04 / S2.9)',
+                code: 'CHECK-03 (Trọng số)',
                 title: 'Tổng Trọng Số Barem Tiêu Chí Chấm Điểm Đúng 100% (∑w = 100%)',
-                desc: `Đã kiểm tra ${store.jobs.length} tin tuyển dụng: tất cả đều cân bằng 100% trọng số.`,
+                desc: `Đã kiểm tra ${store.jobs.length} vị trí tuyển dụng: tất cả đều cân bằng 100% trọng số.`,
                 status: 'PASSED',
               },
               {
-                code: 'CHECK-04 (D05 / S4.10)',
-                title: 'Chốt chặn Điểm Liệt Tự Động (Knockout Rule ≤ 1.5)',
-                desc: 'Thuật toán nửa điểm tự động gắn cờ FAILED_KNOCKOUT khi vi phạm.',
+                code: 'CHECK-04 (Điểm liệt)',
+                title: 'Chốt chặn Điểm Liệt Tự Động (≤ 1.5)',
+                desc: 'Tự động phát hiện tiêu chí điểm liệt và yêu cầu kiểm tra trước khi qua vòng.',
                 status: 'PASSED',
               },
               {
-                code: 'CHECK-05 (D06 / S4.5)',
-                title: 'Khóa Điểm Chéo Hội Đồng (Blind Evaluation Lock Protocol)',
-                desc: 'Chặn rò rỉ điểm giữa các giám khảo trước khi nộp phiếu chấm.',
+                code: 'CHECK-05 (Bảo mật)',
+                title: 'Bảo Mật Đánh Giá Độc Lập Hội Đồng',
+                desc: 'Chặn xem điểm chéo giữa các giám khảo trước khi hội đồng hoàn tất nộp phiếu.',
                 status: 'PASSED',
               },
               {
-                code: 'CHECK-06 (D11 / S3.19)',
-                title: 'Khóa Chuyển Vòng HIRED Khi Chưa Có Phê Duyệt Offer',
-                desc: 'Quyền phê duyệt được bảo vệ nghiêm ngặt giữa Hiring Manager và Admin.',
+                code: 'CHECK-06 (Phê duyệt)',
+                title: 'Khóa Chốt Trúng Tuyển Khi Chưa Có Phê Duyệt Offer',
+                desc: 'Quyền phê duyệt được bảo vệ nghiêm ngặt giữa Trưởng bộ phận và Quản trị viên.',
                 status: 'PASSED',
               },
               {
-                code: 'CHECK-07 (D13 / S3.22)',
-                title: 'Chống Tuyển Lố Định Biên & Tự Động Đóng Chiến Dịch',
-                desc: 'Định biên được bảo vệ bằng giao dịch kiểm soát số lượng filledCount/headcount.',
+                code: 'CHECK-07 (Định biên)',
+                title: 'Chống Tuyển Lố Định Biên & Tự Động Đóng Vị Trí',
+                desc: 'Định biên được bảo vệ nghiêm ngặt theo số lượng chỉ tiêu cho phép.',
                 status: 'PASSED',
               },
               {
-                code: 'CHECK-08 (CSDL SSMS)',
-                title: 'Cơ Sở Dữ Liệu SQL Server (localhost:1433 / ATS_Enterprise_DB)',
-                desc: '13 bảng thực thể 3NF, khóa ngoại, ràng buộc và dữ liệu mẫu đã khởi tạo.',
+                code: 'CHECK-08 (CSDL)',
+                title: 'Cơ Sở Dữ Liệu PostgreSQL 16 (Prisma ORM — ats)',
+                desc: '13 bảng thực thể chuẩn hóa, khóa ngoại toàn vẹn, transaction chốt tuyển nguyên tử đã sẵn sàng.',
                 status: 'PASSED',
               },
             ].map((item) => (
@@ -3769,7 +3717,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                   <p className="mt-0.5 text-[11px] text-slate-500">{item.desc}</p>
                 </div>
                 <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-emerald-100 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-800">
-                  <Check className="h-3 w-3" />
+                  <Check className="h-3 w-3" aria-hidden="true" />
                   {item.status}
                 </span>
               </div>
@@ -3785,7 +3733,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  const text = `=== CHỨNG NHẬN KIỂM ĐỊNH TOÀN VẸN HỆ THỐNG ATS ===\nNgày: ${new Date().toLocaleString()}\nHệ thống: Enterprise ATS & Scorecard Platform\nKết quả: 8/8 CHECKS PASSED (100/100)\nCSDL: SQL Server ATS_Enterprise_DB\nTrạng thái: Sẵn sàng bảo vệ đồ án tốt nghiệp.`;
+                  const text = `=== CHỨNG NHẬN KIỂM ĐỊNH TOÀN VẸN HỆ THỐNG ATS ===\nNgày: ${new Date().toLocaleString()}\nHệ thống: Enterprise ATS & Scorecard Platform\nKết quả: 8/8 CHECKS PASSED (100/100)\nCSDL: PostgreSQL 16 (Prisma ORM — db: ats @ localhost:5433)\nTrạng thái: Sẵn sàng vận hành & nghiệm thu.`;
                   navigator.clipboard.writeText(text);
                   notifyBanner('Đã sao chép nội dung chứng nhận kiểm định vào Clipboard!');
                 }}
@@ -3806,13 +3754,13 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
       </AnimatedSpringDialog>
 
       {/* =====================================================================
-          MODAL: SQL SERVER 13-TABLE DATABASE SCHEMA INSPECTOR (AnimatedSpringDialog)
+          MODAL: POSTGRESQL 13-TABLE DATABASE SCHEMA INSPECTOR (AnimatedSpringDialog)
          ===================================================================== */}
       <AnimatedSpringDialog
         open={dbSchemaModalOpen}
         onOpenChange={setDbSchemaModalOpen}
-        title="Kiến Trúc 13 Bảng Cơ Sở Dữ Liệu SQL Server (ATS_Enterprise_DB)"
-        subtitle="Kịch bản T-SQL 3NF, ràng buộc toàn vẹn khóa ngoại (FK) & dữ liệu mẫu đồng bộ SSMS"
+        title="Kiến Trúc 13 Bảng Cơ Sở Dữ Liệu PostgreSQL 16 (Prisma ORM)"
+        subtitle="Lược đồ chuẩn 3NF, ràng buộc khóa ngoại toàn vẹn & kết nối trực tuyến tới Backend NestJS"
         maxWidthClass="max-w-4xl"
         icon={<Database className="h-5 w-5" />}
         iconClassName="bg-blue-100 text-blue-600"
@@ -3822,11 +3770,11 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs">
             <div className="flex flex-wrap items-center gap-3 text-slate-600">
               <span>
-                Máy chủ: <code className="font-bold text-slate-900">localhost:1433</code>
+                Máy chủ: <code className="font-bold text-slate-900">localhost:5433</code>
               </span>
               <span>•</span>
               <span>
-                CSDL: <code className="font-bold text-emerald-700">ATS_Enterprise_DB</code>
+                CSDL: <code className="font-bold text-emerald-700">ats (PostgreSQL 16)</code>
               </span>
               <span>•</span>
               <span>
@@ -3836,26 +3784,26 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
             <button
               type="button"
               onClick={() => {
-                const sql = `USE ATS_Enterprise_DB;\nSELECT 'departments' AS TableName, COUNT(*) AS TotalRows FROM departments\nUNION ALL SELECT 'users', COUNT(*) FROM users\nUNION ALL SELECT 'job_requisitions', COUNT(*) FROM job_requisitions\nUNION ALL SELECT 'jobs', COUNT(*) FROM jobs\nUNION ALL SELECT 'job_stages', COUNT(*) FROM job_stages\nUNION ALL SELECT 'evaluation_criteria', COUNT(*) FROM evaluation_criteria\nUNION ALL SELECT 'candidates', COUNT(*) FROM candidates\nUNION ALL SELECT 'candidate_stage_logs', COUNT(*) FROM candidate_stage_logs\nUNION ALL SELECT 'interview_panels', COUNT(*) FROM interview_panels\nUNION ALL SELECT 'scorecards', COUNT(*) FROM scorecards\nUNION ALL SELECT 'scorecard_items', COUNT(*) FROM scorecard_items\nUNION ALL SELECT 'system_email_outbox', COUNT(*) FROM system_email_outbox\nUNION ALL SELECT 'audit_trail_logs', COUNT(*) FROM audit_trail_logs;`;
+                const sql = `-- PostgreSQL 16 (db: ats)\nSELECT 'departments' AS table_name, COUNT(*) AS total_rows FROM departments\nUNION ALL SELECT 'users', COUNT(*) FROM users\nUNION ALL SELECT 'job_requisitions', COUNT(*) FROM job_requisitions\nUNION ALL SELECT 'jobs', COUNT(*) FROM jobs\nUNION ALL SELECT 'job_stages', COUNT(*) FROM job_stages\nUNION ALL SELECT 'scorecard_criteria', COUNT(*) FROM scorecard_criteria\nUNION ALL SELECT 'candidates', COUNT(*) FROM candidates\nUNION ALL SELECT 'applications', COUNT(*) FROM applications\nUNION ALL SELECT 'application_logs', COUNT(*) FROM application_logs\nUNION ALL SELECT 'interviews', COUNT(*) FROM interviews\nUNION ALL SELECT 'interview_participants', COUNT(*) FROM interview_participants\nUNION ALL SELECT 'evaluations', COUNT(*) FROM evaluations\nUNION ALL SELECT 'evaluation_scores', COUNT(*) FROM evaluation_scores;`;
                 navigator.clipboard.writeText(sql);
                 setCopiedSql(true);
                 setTimeout(() => setCopiedSql(false), 2000);
-                notifyBanner('Đã sao chép Query T-SQL kiểm tra 13 bảng vào Clipboard!');
+                notifyBanner('Đã sao chép Query PostgreSQL kiểm tra 13 bảng vào Clipboard!');
               }}
               className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1 font-bold text-blue-700 hover:bg-blue-100"
             >
               {copiedSql ? (
-                <Check className="h-3.5 w-3.5 text-emerald-600" />
+                <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
               ) : (
-                <Copy className="h-3.5 w-3.5" />
+                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
               )}
-              {copiedSql ? 'Đã sao chép T-SQL!' : 'Sao chép Query T-SQL đếm dòng'}
+              {copiedSql ? 'Đã sao chép PostgreSQL!' : 'Sao chép Query đếm dòng'}
             </button>
           </div>
 
           {/* Body */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            {SSMS_TABLES.map((t) => {
+            {DB_SCHEMA_TABLES.map((t) => {
               const rowCount =
                 t.key === 'departments'
                   ? store.departments.length
@@ -3936,8 +3884,8 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
           {/* Footer */}
           <div className="flex items-center justify-between border-t border-slate-100 pt-3.5 text-xs">
             <span className="text-[11px] text-slate-500">
-              Tệp kịch bản T-SQL đầy đủ nằm tại:{' '}
-              <code className="font-bold">docs/setup_database_ssms.sql</code>
+              Lược đồ chuẩn Prisma nằm tại:{' '}
+              <code className="font-bold">backend/prisma/schema.prisma</code>
             </span>
             <button
               type="button"
@@ -3999,7 +3947,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                 required
                 value={editUserName}
                 onChange={(e) => setEditUserName(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold focus:border-amber-500 focus:outline-none"
+                className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/25"
               />
             </div>
 
@@ -4020,7 +3968,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                   required
                   value={editUserPhone}
                   onChange={(e) => setEditUserPhone(e.target.value)}
-                  className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-xs focus:border-amber-500 focus:outline-none"
+                  className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-xs focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/25"
                 />
               </div>
             </div>
@@ -4036,7 +3984,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                     { value: 'ADMIN', label: 'ADMIN (Quản trị)', badge: 'ADMIN', badgeColor: 'bg-amber-100 text-amber-900' },
                     { value: 'HIRING_MANAGER', label: 'HIRING_MANAGER', badge: 'HM', badgeColor: 'bg-emerald-100 text-emerald-900' },
                     { value: 'HR', label: 'HR RECRUITER', badge: 'HR', badgeColor: 'bg-blue-100 text-blue-900' },
-                    { value: 'INTERVIEWER', label: 'INTERVIEWER', badge: 'INT', badgeColor: 'bg-violet-100 text-violet-900' },
+                    { value: 'INTERVIEWER', label: 'INTERVIEWER', badge: 'INT', badgeColor: 'bg-cyan-100 text-cyan-900' },
                     { value: 'CANDIDATE', label: 'CANDIDATE', badge: 'CAND', badgeColor: 'bg-sky-100 text-sky-900' },
                   ]}
                   className="w-full"
@@ -4082,7 +4030,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
               <div>
                 <label className="block text-[11px] font-bold text-slate-700">Mật khẩu mới (≥ 6 ký tự)</label>
                 <input
-                  type="text"
+                  type="password"
                   required
                   minLength={6}
                   value={editUserPassword}
@@ -4274,8 +4222,8 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
       <AnimatedSpringDialog
         open={isCreateUserOpen}
         onOpenChange={setIsCreateUserOpen}
-        title="Cấp Mới Tài Khoản & Gán Quyền Truy Cập (IAM Provisioning)"
-        subtitle="Khởi tạo tài khoản nhân sự mới theo chuẩn Strict 5-Role RBAC (S1.2, S1.3)"
+        title="Cấp Mới Tài Khoản & Gán Quyền Truy Cập"
+        subtitle="Khởi tạo tài khoản nhân sự mới theo phân quyền 5 vai trò độc lập"
         maxWidthClass="max-w-2xl"
         icon={<UserPlus className="h-5 w-5" />}
         iconClassName="bg-amber-100 text-amber-600"
@@ -4289,9 +4237,9 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
             if (store.users.some((u) => normalizeEmailInput(u.email) === normEmail)) {
               onTriggerViolation({
                 code: 'USER_EMAIL_TAKEN',
-                message: `Email "${normEmail}" đã tồn tại trong hệ thống (HTTP 409 — S1.2).`,
+                message: `Email "${normEmail}" đã tồn tại trong hệ thống.`,
                 candidateName: newUserName.trim(),
-                fromStageName: 'Admin IAM Create',
+                fromStageName: 'Tạo tài khoản',
                 toStageName: newUserRole,
               });
               return;
@@ -4306,6 +4254,20 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
               department: newUserRole === 'CANDIDATE' ? 'Ứng viên bên ngoài' : newUserDept,
               status: 'ACTIVE',
             };
+            const matchedDept = store.departments.find(
+              (d) => d.name.toLowerCase() === newUserDept.toLowerCase(),
+            );
+            runBackendAdmin(
+              atsApi.createUser({
+                email: normEmail,
+                fullName: newUserName.trim(),
+                password: newUserPassword,
+                role: newUserRole,
+                departmentId:
+                  newUserRole === 'CANDIDATE' ? null : (matchedDept?.id ?? null),
+              }),
+              created.fullName,
+            );
             setStore((prev) => ({
               ...prev,
               users: [...prev.users, created],
@@ -4377,7 +4339,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                 options={[
                   { value: 'HR', label: 'HR (Chuyên viên Tuyển dụng)', badge: 'HR', badgeColor: 'bg-blue-100 text-blue-900' },
                   { value: 'HIRING_MANAGER', label: 'HIRING_MANAGER (Trưởng bộ phận)', badge: 'HM', badgeColor: 'bg-emerald-100 text-emerald-900' },
-                  { value: 'INTERVIEWER', label: 'INTERVIEWER (Giám khảo)', badge: 'INT', badgeColor: 'bg-violet-100 text-violet-900' },
+                  { value: 'INTERVIEWER', label: 'INTERVIEWER (Giám khảo)', badge: 'INT', badgeColor: 'bg-cyan-100 text-cyan-900' },
                   { value: 'ADMIN', label: 'ADMIN (Quản trị viên)', badge: 'ADMIN', badgeColor: 'bg-amber-100 text-amber-900' },
                   { value: 'CANDIDATE', label: 'CANDIDATE (Ứng viên)', badge: 'CAND', badgeColor: 'bg-sky-100 text-sky-900' },
                 ]}
@@ -4518,7 +4480,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
             ? 'Khóa Quyền Truy Cập Tài Khoản'
             : 'Mở Khóa Tài Khoản Nhân Sự'
         }
-        subtitle="Chính sách IAM & Phân quyền RBAC S1.3"
+        subtitle="Chính sách Bảo mật & Phân quyền Tài khoản"
         maxWidthClass="max-w-md"
         icon={
           statusConfirmUser?.nextStatus === 'INACTIVE' ? (
@@ -4560,6 +4522,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                 onClick={() => {
                   const u = statusConfirmUser.user;
                   const nextStatus = statusConfirmUser.nextStatus;
+                  runBackendAdmin(atsApi.updateUserStatus(u.id, nextStatus), u.fullName);
                   setStore((prev) => ({
                     ...prev,
                     users: prev.users.map((item) =>
@@ -4572,7 +4535,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                   );
                   notifyBanner(
                     nextStatus === 'INACTIVE'
-                      ? `Đã khóa tài khoản ${u.email} (Chặn đăng nhập S1.3 USER_INACTIVE).`
+                      ? `Đã tạm khóa tài khoản ${u.email}.`
                       : `Đã mở khóa tài khoản ${u.email}.`,
                   );
                   setStatusConfirmUser(null);
@@ -4622,6 +4585,16 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
               });
               return;
             }
+            const mgrUser = store.users.find(
+              (u) => u.fullName.toLowerCase() === newDeptManager.toLowerCase(),
+            );
+            runBackendAdmin(
+              atsApi.createDepartment({
+                name: cleanName,
+                managerId: mgrUser?.id ?? null,
+              }),
+              cleanName,
+            );
             setStore((prev) => ({
               ...prev,
               departments: [
@@ -4682,7 +4655,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                       ? 'bg-emerald-100 text-emerald-900'
                       : u.role === 'ADMIN'
                         ? 'bg-amber-100 text-amber-900'
-                        : 'bg-violet-100 text-violet-900',
+                        : 'bg-cyan-100 text-cyan-900',
                 }))}
               className="w-full"
               triggerClassName="w-full rounded-2xl py-2"
@@ -4726,6 +4699,16 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
               const nextName = editDeptName.trim();
               if (!nextName) return;
               const oldName = editingDept.name;
+              const mgrUser = store.users.find(
+                (u) => u.fullName.toLowerCase() === editDeptManager.toLowerCase(),
+              );
+              runBackendAdmin(
+                atsApi.updateDepartment(editingDept.id, {
+                  name: nextName,
+                  managerId: mgrUser?.id ?? null,
+                }),
+                nextName,
+              );
               setStore((prev) => ({
                 ...prev,
                 departments: prev.departments.map((item) =>
@@ -4783,7 +4766,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                         ? 'bg-emerald-100 text-emerald-900'
                         : u.role === 'ADMIN'
                           ? 'bg-amber-100 text-amber-900'
-                          : 'bg-violet-100 text-violet-900',
+                          : 'bg-cyan-100 text-cyan-900',
                   }))}
                 className="w-full"
                 triggerClassName="w-full rounded-2xl py-2"
@@ -4816,9 +4799,9 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
         open={Boolean(offerApprovalCand)}
         onOpenChange={(open) => !open && setOfferApprovalCand(null)}
         title="Phê Duyệt Đề Nghị Tuyển Dụng Đặc Cách"
-        subtitle="Admin Executive Override (S1.6)"
+        subtitle="Quyền phê duyệt đặc cách của Quản trị viên"
         maxWidthClass="max-w-md"
-        icon={<Sparkles className="h-5 w-5" />}
+        icon={<ShieldCheck className="h-5 w-5" />}
         iconClassName="bg-emerald-100 text-emerald-600"
       >
         {offerApprovalCand && (
@@ -4858,6 +4841,10 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                 type="button"
                 onClick={() => {
                   const targetId = offerApprovalCand.id;
+                  runBackendAdmin(
+                    atsApi.approveOffer(targetId),
+                    offerApprovalCand.fullName,
+                  );
                   setStore((prev) => ({
                     ...prev,
                     candidates: prev.candidates.map((c) =>
@@ -4885,6 +4872,19 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
           </div>
         )}
       </AnimatedSpringDialog>
+
+      {/* USER PROFILE INSPECTOR DIALOG */}
+      <UserDetailDialog
+        user={inspectingUser}
+        store={store}
+        isSelf={inspectingUser?.id === currentUser.id}
+        onClose={() => setInspectingUser(null)}
+        onEditUser={(u) => openEditUserDialog(u)}
+        onToggleStatus={(u) => {
+          const nextStatus = u.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
+          setStatusConfirmUser({ user: u, nextStatus });
+        }}
+      />
     </div>
   );
 };

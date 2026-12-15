@@ -87,6 +87,7 @@ export class PipelineService {
             email: app.candidate.email,
             phone: app.candidate.phone,
             resumeUrl: app.resumeUrl,
+            cvReview: (app as any).cvReviewJson ?? null,
             trackingToken: app.trackingToken,
             status: app.status,
             currentStageId: app.currentStageId,
@@ -595,6 +596,82 @@ export class PipelineService {
     });
   }
 
+  /** Thẩm định & Sàng lọc CV có cấu trúc (Spec 003 US7 S3.23–S3.25, D19). */
+  async reviewCv(
+    applicationId: number,
+    actor: AuthenticatedUser,
+    dto: {
+      decision: 'QUALIFIED' | 'HOLD' | 'REJECT';
+      fitScore: number;
+      matchedSkills?: string[];
+      missingSkills?: string[];
+      note?: string;
+    },
+  ) {
+    const app = await this.prisma.application.findUnique({
+      where: { id: applicationId },
+      include: { currentStage: true },
+    });
+    if (!app) throw new DomainError('APP_NOT_FOUND', 'Không tìm thấy đơn ứng tuyển', 404);
+    if (app.status !== ApplicationStatus.ACTIVE) {
+      throw new DomainError(
+        'GUARD_TERMINAL_STATE',
+        'Đơn đã ở trạng thái kết thúc, không thể cập nhật thẩm định CV',
+      );
+    }
+
+    const validDecisions = ['QUALIFIED', 'HOLD', 'REJECT'];
+    if (!validDecisions.includes(dto.decision)) {
+      throw new DomainError('APPLY_INVALID_INPUT', 'Quyết định thẩm định CV không hợp lệ');
+    }
+
+    const score = Number(dto.fitScore);
+    if (Number.isNaN(score) || score < 1 || score > 5 || Math.round(score * 2) !== score * 2) {
+      throw new DomainError(
+        'EVAL_INVALID_SCORE',
+        'Điểm đánh giá CV phải nằm trong [1.0, 5.0] với bước nhảy 0.5',
+      );
+    }
+
+    const note = (dto.note ?? '').trim();
+    if (dto.decision === 'REJECT' && note.length < 5) {
+      throw new DomainError(
+        'GUARD_REJECT_REASON_REQUIRED',
+        'Từ chối CV yêu cầu ghi rõ lý do tối thiểu 5 ký tự',
+      );
+    }
+
+    const record = {
+      decision: dto.decision,
+      fitScore: score,
+      matchedSkills: Array.isArray(dto.matchedSkills) ? dto.matchedSkills : [],
+      missingSkills: Array.isArray(dto.missingSkills) ? dto.missingSkills : [],
+      note,
+      reviewedByName: actor.fullName,
+      reviewedAt: new Date().toISOString(),
+    };
+
+    return this.prisma.$transaction(async (tx) => {
+      const updated = await tx.application.update({
+        where: { id: applicationId },
+        data: { cvReviewJson: record as any },
+      });
+      await tx.applicationLog.create({
+        data: {
+          applicationId,
+          fromStageId: app.currentStageId,
+          toStageId: app.currentStageId,
+          changedBy: actor.id,
+          note: `Thẩm định CV (${dto.decision} · ${score.toFixed(1)}/5.0): ${note || 'Đã đánh giá hồ sơ'}`,
+        },
+      });
+      return {
+        applicationId: updated.id,
+        cvReview: record,
+      };
+    });
+  }
+
   /** Trang tra cứu công khai (D15: không lộ điểm số hay lý do loại nội bộ). */
   async trackByToken(trackingToken: string) {
     const app = await this.prisma.application.findUnique({
@@ -706,6 +783,23 @@ export class PipelineController {
       candidateName: app.candidate.fullName,
       resumeUrl: app.resumeUrl,
     };
+  }
+
+  @Roles(Role.ADMIN, Role.HR)
+  @Patch('applications/:id/cv-review')
+  reviewCv(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() user: AuthenticatedUser,
+    @Body()
+    body: {
+      decision: 'QUALIFIED' | 'HOLD' | 'REJECT';
+      fitScore: number;
+      matchedSkills?: string[];
+      missingSkills?: string[];
+      note?: string;
+    },
+  ) {
+    return this.service.reviewCv(id, user, body);
   }
 
   @Roles(Role.ADMIN, Role.HR)

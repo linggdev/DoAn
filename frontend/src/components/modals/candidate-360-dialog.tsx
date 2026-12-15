@@ -115,7 +115,7 @@ export const Candidate360Dialog: React.FC<Candidate360DialogProps> = ({
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
-                className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs"
+                className="fixed inset-0 z-50 bg-slate-600/25 backdrop-blur-xs"
               />
             </Dialog.Overlay>
             <Dialog.Content asChild>
@@ -139,7 +139,7 @@ export const Candidate360Dialog: React.FC<Candidate360DialogProps> = ({
                         </span>
                         {candidate.isReturningCandidate && (
                           <span className="rounded-md bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-800 ring-1 ring-amber-300">
-                            ⚠️ Ứng viên cũ (Trùng lịch sử D09)
+                            ⚠️ Ứng viên từng ứng tuyển
                           </span>
                         )}
                       </div>
@@ -184,13 +184,13 @@ export const Candidate360Dialog: React.FC<Candidate360DialogProps> = ({
                         },
                         {
                           value: 'scorecard',
-                          label: '3. Điểm Scorecard & Blind Lock',
+                          label: '3. Phiếu Chấm & Hội Đồng',
                           badge: `${metrics.submittedCount}/${metrics.panelSize}`,
                           icon: <UserCheck className="h-3.5 w-3.5" />,
                         },
                         {
                           value: 'logs',
-                          label: '4. Lịch sử Chuyển vòng (Logs)',
+                          label: '4. Lịch sử Chuyển vòng',
                           badge: candidate.logs.length,
                           icon: <Clock className="h-3.5 w-3.5" />,
                         },
@@ -220,7 +220,7 @@ export const Candidate360Dialog: React.FC<Candidate360DialogProps> = ({
                                 <strong>Kinh nghiệm:</strong> {candidate.experience}
                               </p>
                               <p>
-                                <strong>File CV Snapshot (D09):</strong>{' '}
+                                <strong>Tệp CV đính kèm:</strong>{' '}
                                 <code className="rounded bg-white px-1.5 py-0.5 font-mono text-blue-700">
                                   {candidate.resumeFileName}
                                 </code>
@@ -231,7 +231,7 @@ export const Candidate360Dialog: React.FC<Candidate360DialogProps> = ({
                           {candidate.isReturningCandidate && (
                             <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-900">
                               <p className="font-bold">
-                                🔍 Kết quả Quét trùng Ứng viên (Deduplication D09)
+                                🔍 Nhận diện Ứng viên có Lịch sử Ứng tuyển
                               </p>
                               <p className="mt-1">
                                 {candidate.previousApplicationsNote ||
@@ -360,7 +360,7 @@ export const Candidate360Dialog: React.FC<Candidate360DialogProps> = ({
                             <div className="rounded-xl bg-white p-6 text-xs text-slate-800 shadow-lg">
                               <div className="border-b border-slate-200 pb-3">
                                 <span className="rounded bg-blue-50 px-2 py-0.5 font-mono text-[10px] font-bold text-blue-700">
-                                  SNAPSHOT CV TẠI THỜI ĐIỂM ỨNG TUYỂN (D09)
+                                  HỒ SƠ CV ĐÍNH KÈM
                                 </span>
                                 <h3 className="mt-1 text-base font-extrabold text-slate-900">
                                   {candidate.fullName}
@@ -377,9 +377,9 @@ export const Candidate360Dialog: React.FC<Candidate360DialogProps> = ({
                                   <strong>Vị trí ứng tuyển:</strong> {jobTitle}
                                 </p>
                                 <p className="text-slate-500">
-                                  Hồ sơ này được lưu trữ cố định (snapshot) theo từng đơn ứng tuyển.
-                                  Nếu ứng viên nộp đơn mới vào vị trí khác với CV mới, đơn cũ vẫn
-                                  bảo toàn đúng bản CV tại thời điểm nộp (S3.7).
+                                  Bản CV này được lưu trữ nguyên vẹn theo từng đơn ứng tuyển. Nếu ứng viên
+                                  nộp hồ sơ vào vị trí khác với CV mới, hệ thống vẫn bảo toàn đúng phiên bản
+                                  CV tại thời điểm nộp.
                                 </p>
                               </div>
                             </div>
@@ -419,7 +419,7 @@ export const Candidate360Dialog: React.FC<Candidate360DialogProps> = ({
                                   className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 font-bold text-white shadow-sm hover:bg-blue-700"
                                 >
                                   <Download className="h-3.5 w-3.5" />
-                                  Tải File Lịch .ics (S3.13)
+                                  Tải File Lịch (.ics)
                                 </button>
                                 {canManageInterview && (
                                   <button
@@ -428,7 +428,7 @@ export const Candidate360Dialog: React.FC<Candidate360DialogProps> = ({
                                     className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-red-200 bg-white px-3.5 py-2 font-bold text-red-600 hover:bg-red-50"
                                   >
                                     <Trash2 className="h-3.5 w-3.5" />
-                                    Hủy Lịch (S3.14)
+                                    Hủy Lịch Phỏng Vấn
                                   </button>
                                 )}
                               </div>
@@ -495,7 +495,7 @@ export const Candidate360Dialog: React.FC<Candidate360DialogProps> = ({
                           <div className="rounded-xl border border-blue-200 bg-blue-50 p-4">
                             <p className="flex items-center gap-2 font-bold text-blue-950">
                               <Lock className="h-4 w-4 text-blue-600" />
-                              Đang bật Chế độ Chấm Điểm Mù (Blind Evaluation Lock — S4.5, S4.7)
+                              Đang bật Chế độ Bảo mật Đánh giá Độc lập
                             </p>
                             <p className="mt-1 text-slate-600">
                               Hội đồng mới nộp {metrics.submittedCount}/{metrics.panelSize} phiếu.
@@ -524,7 +524,7 @@ export const Candidate360Dialog: React.FC<Candidate360DialogProps> = ({
                               </p>
                               {candidate.calibrated && (
                                 <p className="mt-1 text-emerald-700">
-                                  ✓ Biên bản Calibration: "{candidate.calibrationNote}"
+                                  ✓ Biên bản Hiệu chuẩn: "{candidate.calibrationNote}"
                                 </p>
                               )}
                             </div>
@@ -538,7 +538,7 @@ export const Candidate360Dialog: React.FC<Candidate360DialogProps> = ({
                                 }}
                                 className="cursor-pointer rounded-xl bg-amber-500 px-3.5 py-2 font-bold text-white hover:bg-amber-600"
                               >
-                                Ghi Biên Bản Họp Calibration
+                                Ghi Biên Bản Họp Hiệu Chuẩn
                               </button>
                             )}
                           </div>
@@ -655,7 +655,7 @@ export const Candidate360Dialog: React.FC<Candidate360DialogProps> = ({
                                 ) : (
                                   <p className="mt-3 flex items-center gap-1.5 text-slate-400 italic">
                                     <EyeOff className="h-3.5 w-3.5" />
-                                    Ẩn bởi Blind Evaluation Lock (S4.5–S4.7)
+                                    Điểm số đang được bảo mật cho tới khi hội đồng hoàn tất chấm
                                   </p>
                                 )}
                               </div>
@@ -864,7 +864,7 @@ export const EmailOutboxDialog: React.FC<EmailOutboxDialogProps> = ({
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
-                className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs"
+                className="fixed inset-0 z-50 bg-slate-600/25 backdrop-blur-xs"
               />
             </Dialog.Overlay>
             <Dialog.Content asChild>
@@ -878,11 +878,11 @@ export const EmailOutboxDialog: React.FC<EmailOutboxDialogProps> = ({
                   <div className="flex items-center justify-between border-b border-slate-200/80 bg-gradient-to-r from-slate-50 via-blue-50/30 to-white px-6 py-4">
                     <div>
                       <Dialog.Title className="text-base font-extrabold text-slate-900">
-                        📬 Hộp Thư Tự Động Hệ Thống (Transactional Email Outbox — D16)
+                        📬 Hộp Thư Thông Báo Tự Động
                       </Dialog.Title>
                       <Dialog.Description className="text-xs text-slate-500">
-                        Toàn bộ email mời phỏng vấn (.ics), xác nhận ứng tuyển, Offer & thông báo tự
-                        động đóng Job được gửi sau khi Transaction commit thành công.
+                        Toàn bộ email mời phỏng vấn (.ics), xác nhận ứng tuyển, Offer và thông báo kết
+                        quả được hệ thống gửi tự động sau khi xác nhận thao tác.
                       </Dialog.Description>
                     </div>
                     <Dialog.Close asChild>

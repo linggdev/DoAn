@@ -1,7 +1,7 @@
 import * as Accordion from '@radix-ui/react-accordion';
 import * as Tabs from '@radix-ui/react-tabs';
 import { ChevronDown } from 'lucide-react';
-import { motion } from 'motion/react';
+import { motion, useReducedMotion } from 'motion/react';
 import React from 'react';
 import { cn } from '@/lib/utils';
 
@@ -31,6 +31,8 @@ export const AnimatedTabsList: React.FC<AnimatedTabsProps> = ({
   layoutId = 'animate-ui-tabs-indicator',
   className,
 }) => {
+  const prefersReduced = useReducedMotion();
+
   return (
     <Tabs.Root value={value} onValueChange={onValueChange}>
       <Tabs.List
@@ -46,14 +48,18 @@ export const AnimatedTabsList: React.FC<AnimatedTabsProps> = ({
               key={tab.value}
               value={tab.value}
               className={cn(
-                'relative z-10 flex cursor-pointer items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors outline-none',
+                'relative z-10 flex cursor-pointer items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 focus-visible:ring-offset-1',
                 isActive ? 'text-blue-700' : 'text-slate-600 hover:text-slate-900',
               )}
             >
               {isActive && (
                 <motion.div
                   layoutId={layoutId}
-                  transition={{ type: 'spring', stiffness: 380, damping: 30 }}
+                  transition={
+                    prefersReduced
+                      ? { duration: 0 }
+                      : { type: 'spring', stiffness: 380, damping: 30 }
+                  }
                   className="absolute inset-0 rounded-lg bg-white shadow-xs ring-1 ring-slate-200/70"
                 />
               )}

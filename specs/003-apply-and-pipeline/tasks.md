@@ -16,3 +16,7 @@
 ## Phase 4 — US5/US6 Offer, chốt tuyển, chống tuyển lố
 - [x] T025 [Test] `pipeline.service.spec.ts`: S3.15–S3.22 (Guard `OFFER`, HM duyệt Offer, tự động đóng Job khi đủ định biên & 10 lần liên tiếp kiểm thử đồng thời S3.22 chống tuyển lố) — **PASS**
 - [x] T026 `approveOffer`, nhánh HIRED nguyên tử (D12, D13)
+
+## Phase 5 — US7 Đồng bộ Backend Thẩm định CV (`D19`)
+- [x] T026b Mở rộng `schema.prisma` (`applications.cv_review_json`) + `pipeline.module.ts` endpoint `PATCH /api/applications/:id/cv-review` (validate `fitScore` bước `0.5`, lưu lịch sử `application_logs`, guard `GUARD_RESUME_MISSING` cho `SCREENING`)
+- [x] T026c [Test] Bổ sung unit tests `S3.23–S3.25` trong `pipeline.service.spec.ts` & `transition.rules.spec.ts` — **PASS**

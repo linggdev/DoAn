@@ -29,7 +29,6 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sliders,
-  Sparkles,
   Table as TableIcon,
   Trash2,
   TrendingUp,
@@ -39,10 +38,21 @@ import {
   X,
 } from 'lucide-react';
 import React, { useMemo, useState } from 'react';
+import { AnimatedTabsList } from '@/components/animate-ui/animated-tabs';
 import { AnimatedSpringDialog, GuardViolationState } from '@/components/animate-ui/guard-dialog';
 import { ModernSelect } from '@/components/animate-ui/modern-select';
+import {
+  AnimatedNumber,
+  MotionSection,
+  RoleHeroBanner,
+  StaggerGrid,
+  StaggerItem,
+} from '@/components/animate-ui/motion-primitives';
+import { RowActionItem, RowSettingsMenu } from '@/components/animate-ui/row-settings-menu';
 import { TablePagination } from '@/components/animate-ui/table-pagination';
+import { ActivityLogArchive } from '@/components/logs/activity-log-archive';
 import { EvaluationStudioView } from '@/components/portals/evaluation-studio';
+import { atsApi, extractApiError, getAccessToken } from '@/lib/api';
 import {
   AccountUser,
   AtsPersistentState,
@@ -68,6 +78,8 @@ export interface HiringManagerPortalViewProps {
   onOpenCandidate360: (candidateId: number) => void;
   onTriggerViolation: (v: Omit<GuardViolationState, 'open'>) => void;
   appendAudit: (action: string, detail: string) => void;
+  backendOnline?: boolean;
+  onSyncBackend?: () => Promise<unknown>;
   // Evaluation Studio delegated props
   selectedEvalCandidateId: number;
   onSelectEvalCandidateId: (id: number) => void;
@@ -108,6 +120,8 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
   onOpenCandidate360,
   onTriggerViolation,
   appendAudit,
+  backendOnline,
+  onSyncBackend,
   selectedEvalCandidateId,
   onSelectEvalCandidateId,
   onUpdateSheetScore,
@@ -176,7 +190,7 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
   // ---------------------------------------------------------------------------
   const [calibSearch, setCalibSearch] = useState('');
   const [calibStatusFilter, setCalibStatusFilter] = useState<
-    'ALL' | 'NEEDS_CALIB' | 'CALIBRATED' | 'KNOCKOUT' | 'CONSENSUS'
+    'ALL' | 'NEEDS_CALIB' | 'CALIBRATED' | 'KNOCKOUT' | 'CONSENSUS' | 'PENDING'
   >('ALL');
   const [calibPage, setCalibPage] = useState<number>(1);
   const [calibPageSize, setCalibPageSize] = useState<number>(10);
@@ -360,11 +374,27 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
         ) {
           return false;
         }
+        if (calibStatusFilter === 'PENDING' && metrics.allSubmitted) return false;
 
         return true;
       })
       .sort((a, b) => (b.metrics.overallScore ?? -1) - (a.metrics.overallScore ?? -1));
   }, [departmentCandidates, selectedJob, calibSearch, calibStatusFilter]);
+
+  const calibrationSummary = useMemo(() => {
+    const rows = departmentCandidates
+      .filter((c) => c.jobId === selectedJob.id)
+      .map((cand) => ({
+        cand,
+        metrics: computeCandidateMetrics(cand, selectedJob.criteria),
+      }));
+    return {
+      total: rows.length,
+      needsCalib: rows.filter(({ cand, metrics }) => metrics.hasVarianceAlert && !cand.calibrated).length,
+      knockout: rows.filter(({ metrics }) => metrics.isDisqualified).length,
+      pending: rows.filter(({ metrics }) => !metrics.allSubmitted).length,
+    };
+  }, [departmentCandidates, selectedJob]);
 
   const paginatedCalibrationCandidates = useMemo(() => {
     const start = (calibPage - 1) * calibPageSize;
@@ -397,30 +427,44 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
     const nextApproved = !cand.offerApprovedByHm;
     const ts = formatNow();
 
+    if (backendOnline && getAccessToken() && nextApproved) {
+      void atsApi
+        .approveOffer(cand.id)
+        .then(() => onSyncBackend?.())
+        .catch((err) => {
+          const parsed = extractApiError(err);
+          onTriggerViolation({
+            code: parsed.code,
+            message: parsed.rawMessage || parsed.description,
+            candidateName: cand.fullName,
+          });
+        });
+    }
+
     setStore((prev) => ({
       ...prev,
       candidates: prev.candidates.map((c) =>
         c.id === cand.id
           ? {
-              ...c,
-              offerApprovedByHm: nextApproved,
-              offerApprovedByName: nextApproved ? currentUser.fullName : undefined,
-              offerApprovedAt: nextApproved ? ts : undefined,
-              logs: [
-                ...c.logs,
-                {
-                  id: Date.now(),
-                  fromStageCode: 'OFFER',
-                  toStageCode: 'OFFER',
-                  actorName: currentUser.fullName,
-                  actorRole: currentUser.role,
-                  note: nextApproved
-                    ? `Hiring Manager (${currentUser.fullName}) đã phê duyệt chính thức Offer (S3.20, D11)`
-                    : `Hiring Manager (${currentUser.fullName}) đã thu hồi phê duyệt Offer`,
-                  createdAt: ts,
-                },
-              ],
-            }
+            ...c,
+            offerApprovedByHm: nextApproved,
+            offerApprovedByName: nextApproved ? currentUser.fullName : undefined,
+            offerApprovedAt: nextApproved ? ts : undefined,
+            logs: [
+              ...c.logs,
+              {
+                id: Date.now(),
+                fromStageCode: 'OFFER',
+                toStageCode: 'OFFER',
+                actorName: currentUser.fullName,
+                actorRole: currentUser.role,
+                note: nextApproved
+                  ? `Trưởng bộ phận (${currentUser.fullName}) đã phê duyệt chính thức Offer`
+                  : `Trưởng bộ phận (${currentUser.fullName}) đã thu hồi phê duyệt Offer`,
+                createdAt: ts,
+              },
+            ],
+          }
           : c,
       ),
     }));
@@ -452,23 +496,23 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
       candidates: prev.candidates.map((c) =>
         c.id === rejectOfferCandidate.id
           ? {
-              ...c,
-              offerApprovedByHm: false,
-              offerApprovedByName: undefined,
-              offerApprovedAt: undefined,
-              logs: [
-                ...c.logs,
-                {
-                  id: Date.now(),
-                  fromStageCode: 'OFFER',
-                  toStageCode: 'OFFER',
-                  actorName: currentUser.fullName,
-                  actorRole: currentUser.role,
-                  note: `Hiring Manager yêu cầu điều chỉnh / từ chối Offer: "${reason}"`,
-                  createdAt: ts,
-                },
-              ],
-            }
+            ...c,
+            offerApprovedByHm: false,
+            offerApprovedByName: undefined,
+            offerApprovedAt: undefined,
+            logs: [
+              ...c.logs,
+              {
+                id: Date.now(),
+                fromStageCode: 'OFFER',
+                toStageCode: 'OFFER',
+                actorName: currentUser.fullName,
+                actorRole: currentUser.role,
+                note: `Hiring Manager yêu cầu điều chỉnh / từ chối Offer: "${reason}"`,
+                createdAt: ts,
+              },
+            ],
+          }
           : c,
       ),
     }));
@@ -488,7 +532,7 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
     if (!Number.isInteger(newReqHeadcount) || newReqHeadcount <= 0) {
       onTriggerViolation({
         code: 'REQ_INVALID_HEADCOUNT',
-        message: 'Số lượng định biên (headcount) phải là số nguyên dương ≥ 1 (S2.3).',
+        message: 'Số lượng định biên cần tuyển phải là số nguyên dương ≥ 1.',
         candidateName: currentUser.fullName,
         fromStageName: 'Định biên phòng ban',
         toStageName: title,
@@ -497,6 +541,27 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
     }
 
     const newReqId = Date.now();
+    if (backendOnline && getAccessToken()) {
+      const dept = store.departments.find(
+        (d) => d.name.toLowerCase() === hmDepartment.toLowerCase(),
+      );
+      void atsApi
+        .createRequisition({
+          title,
+          headcount: newReqHeadcount,
+          departmentId: dept?.id,
+        })
+        .then(() => onSyncBackend?.())
+        .catch((err) => {
+          const parsed = extractApiError(err);
+          onTriggerViolation({
+            code: parsed.code,
+            message: parsed.rawMessage || parsed.description,
+            candidateName: title,
+          });
+        });
+    }
+
     const newReqItem: RequisitionItem = {
       id: newReqId,
       title,
@@ -543,10 +608,10 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
     if (jobApplicantCount > 0) {
       onTriggerViolation({
         code: 'JOB_CONFIG_LOCKED_APPLICANTS',
-        message: `Không thể thay đổi Barem tiêu chí vì Job "${editingBaremJob.title}" đã có ${jobApplicantCount} ứng viên nộp hồ sơ (S2.7, FR-202). Toàn bộ tiêu chí đã bị khóa bảo vệ tính công bằng!`,
+        message: `Không thể thay đổi Barem tiêu chí vì vị trí "${editingBaremJob.title}" đã có ${jobApplicantCount} ứng viên nộp hồ sơ. Toàn bộ tiêu chí đã được khóa để đảm bảo tính công bằng!`,
         candidateName: editingBaremJob.title,
         fromStageName: 'Cấu hình Barem',
-        toStageName: 'Locked by Applicants (S2.7)',
+        toStageName: 'Đã khóa (Đã có ứng viên)',
       });
       return;
     }
@@ -554,7 +619,7 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
     if (draftCriteria.length === 0) {
       onTriggerViolation({
         code: 'CRITERIA_INVALID',
-        message: 'Barem chấm điểm cần tối thiểu 1 tiêu chí đánh giá (S2.8).',
+        message: 'Barem chấm điểm cần tối thiểu 1 tiêu chí đánh giá.',
         candidateName: editingBaremJob.title,
       });
       return;
@@ -564,12 +629,30 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
     if (weightSum !== 100) {
       onTriggerViolation({
         code: 'CRITERIA_WEIGHT_SUM',
-        message: `Tổng trọng số các tiêu chí phải bằng đúng 100% (Hiện tại đang là ${weightSum}% — D04, S2.8).`,
+        message: `Tổng trọng số các tiêu chí phải bằng đúng 100% (Hiện tại đang là ${weightSum}%).`,
         candidateName: editingBaremJob.title,
         fromStageName: `${weightSum}%`,
         toStageName: '100%',
       });
       return;
+    }
+
+    if (backendOnline && getAccessToken()) {
+      void Promise.all([
+        atsApi.updateJob(editingBaremJob.id, { passScoreThreshold: draftThreshold }),
+        atsApi.putJobCriteria(
+          editingBaremJob.id,
+          draftCriteria.map((c) => ({
+            criteriaName: c.name.trim(),
+            weightPercent: Number(c.weightPercent),
+            isKnockout: Boolean(c.isKnockout),
+          })),
+        ),
+      ])
+        .then(() => onSyncBackend?.())
+        .catch(() => {
+          // Barem local vẫn cập nhật nếu backend từ chối theo phạm vi role
+        });
     }
 
     setStore((prev) => ({
@@ -594,45 +677,59 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
     if (note.length < 10) {
       onTriggerViolation({
         code: 'GUARD_VARIANCE_UNRESOLVED',
-        message: 'Biên bản Calibration yêu cầu nội dung giải trình tối thiểu 10 ký tự (D05, S4.18).',
+        message: 'Biên bản Hiệu chuẩn yêu cầu nội dung giải trình tối thiểu 10 ký tự.',
         candidateName: calibratingCandidate.fullName,
         fromStageName: 'Hội đồng phỏng vấn',
-        toStageName: 'Biên bản Calibration',
+        toStageName: 'Biên bản Hiệu chuẩn',
       });
       return;
     }
 
     const ts = formatNow();
+    if (backendOnline && getAccessToken()) {
+      void atsApi
+        .submitCalibration(calibratingCandidate.id, note)
+        .then(() => onSyncBackend?.())
+        .catch((err) => {
+          const parsed = extractApiError(err);
+          onTriggerViolation({
+            code: parsed.code,
+            message: parsed.rawMessage || parsed.description,
+            candidateName: calibratingCandidate.fullName,
+          });
+        });
+    }
+
     setStore((prev) => ({
       ...prev,
       candidates: prev.candidates.map((c) =>
         c.id === calibratingCandidate.id
           ? {
-              ...c,
-              calibrated: true,
-              calibrationNote: note,
-              calibratedByName: currentUser.fullName,
-              calibratedAt: ts,
-              logs: [
-                ...c.logs,
-                {
-                  id: Date.now(),
-                  fromStageCode: c.stageCode,
-                  toStageCode: c.stageCode,
-                  actorName: currentUser.fullName,
-                  actorRole: currentUser.role,
-                  note: `Họp Calibration: "${note}" (Xử lý lệch điểm D05)`,
-                  createdAt: ts,
-                },
-              ],
-            }
+            ...c,
+            calibrated: true,
+            calibrationNote: note,
+            calibratedByName: currentUser.fullName,
+            calibratedAt: ts,
+            logs: [
+              ...c.logs,
+              {
+                id: Date.now(),
+                fromStageCode: c.stageCode,
+                toStageCode: c.stageCode,
+                actorName: currentUser.fullName,
+                actorRole: currentUser.role,
+                note: `Họp Hiệu chuẩn: "${note}"`,
+                createdAt: ts,
+              },
+            ],
+          }
           : c,
       ),
     }));
 
     appendAudit(
       'CALIBRATION_SIGNED',
-      `Hiring Manager ${currentUser.fullName} đã ký biên bản Calibration cho ứng viên ${calibratingCandidate.fullName}: "${note}"`,
+      `Trưởng bộ phận ${currentUser.fullName} đã ký biên bản Hiệu chuẩn cho ứng viên ${calibratingCandidate.fullName}: "${note}"`,
     );
 
     setCalibratingCandidate(null);
@@ -642,85 +739,116 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
   return (
     <div className="space-y-6">
       {/* =========================================================================
-          TOP EXECUTIVE HERO: HIRING MANAGER DEPARTMENT COCKPIT (LUMINOUS EMERALD-TEAL)
+          TOP EXECUTIVE HERO: HIRING MANAGER DEPARTMENT COCKPIT (EMERALD -> TEAL -> CYAN)
          ========================================================================= */}
-      <div className="relative overflow-hidden rounded-3xl border border-emerald-300/60 bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 p-6 text-white shadow-xl sm:p-7">
-        <div className="pointer-events-none absolute -right-12 -bottom-12 h-64 w-64 rounded-full bg-white/10 blur-2xl" />
-        <div className="pointer-events-none absolute left-1/3 -top-12 h-48 w-48 rounded-full bg-amber-400/20 blur-xl" />
-
-        <div className="relative z-10 flex flex-wrap items-center justify-between gap-6">
+      <RoleHeroBanner gradientClassName="bg-gradient-to-br from-emerald-600 via-teal-600 to-cyan-600">
+        {/* Tier 1: Executive Identity & Core Department CTAs */}
+        <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
           <div className="max-w-2xl space-y-2">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 rounded-xl bg-white/20 px-3 py-1 font-mono text-[11px] font-bold tracking-wider text-white uppercase shadow-2xs backdrop-blur-md">
-                <Sparkles className="h-3.5 w-3.5 text-amber-300" />
-                HIRING MANAGER DEPARTMENT COCKPIT (D04, D05, D11, D14)
+              <span className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3 py-1 font-mono text-[10px] font-extrabold tracking-wider text-white uppercase backdrop-blur-xs">
+                <ShieldCheck className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                TRUNG TÂM ĐIỀU HÀNH TRƯỞNG BỘ PHẬN
               </span>
-              <span className="rounded-xl bg-white/15 px-3 py-1 font-mono text-[11px] font-bold text-emerald-100 backdrop-blur-md">
+              <span className="inline-flex items-center rounded-xl border border-white/20 bg-white/10 px-3 py-1 font-mono text-[10px] font-bold text-emerald-100 backdrop-blur-xs">
                 Bộ phận: {hmDepartment}
               </span>
             </div>
-            <h1 className="text-xl font-black tracking-tight text-white drop-shadow-xs sm:text-2xl">
-              Trung Tâm Quản Trị Định Biên & Phê Duyệt Tuyển Dụng Bộ Phận
+
+            <h1 className="text-xl font-extrabold tracking-tight text-white sm:text-2xl">
+              Trung Tâm Quản Trị Định Biên &amp; Phê Duyệt Tuyển Dụng Bộ Phận
             </h1>
-            <p className="text-xs leading-relaxed text-emerald-50/95 sm:text-sm">
+            <p className="text-xs leading-relaxed text-emerald-50/95">
               Trưởng bộ phận <strong>{currentUser.fullName}</strong> nắm quyền kiểm soát định biên
-              nhân sự, thiết kế Barem trọng số ($\sum w_i = 100\%$), chủ trì họp Calibration ($\Delta_i
-              \ge 2.0$) và phê duyệt chốt chặn Offer cuối cùng (D11 / S3.19).
+              nhân sự, thiết kế Barem trọng số (∑ wᵢ = 100%), chủ trì họp Hiệu chuẩn (Δᵢ ≥ 2.0) và
+              phê duyệt chốt chặn Offer cuối cùng.
             </p>
           </div>
 
-          {/* 4 Live Department KPI Cards */}
-          <div className="grid w-full grid-cols-2 gap-2.5 sm:grid-cols-4 lg:w-auto">
-            <div className="rounded-2xl border border-white/20 bg-white/10 p-3 text-center backdrop-blur-md">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-100">
-                Định biên lấp đầy
-              </p>
-              <p className="mt-1 font-mono text-2xl font-black text-white">
-                {totalFilledHeadcount}/{totalTargetHeadcount}
-              </p>
-              <p className="text-[10px] text-emerald-100/80">
-                Trên {departmentJobs.length} chiến dịch Job
-              </p>
-            </div>
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsCreateReqOpen(true)}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-2xl bg-white px-4 py-2.5 text-xs font-extrabold text-emerald-800 shadow-md transition-all hover:bg-emerald-50 hover:shadow-lg active:scale-95"
+            >
+              <Plus className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+              Tạo Yêu Cầu Định Biên
+            </button>
 
-            <div className="rounded-2xl border border-white/20 bg-white/10 p-3 text-center backdrop-blur-md">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-100">
-                Offer chờ duyệt
-              </p>
-              <p className="mt-1 font-mono text-2xl font-black text-amber-300">
-                {departmentOfferCandidates.filter((c) => !c.offerApprovedByHm).length}
-              </p>
-              <p className="text-[10px] text-emerald-100/80">Chốt chặn D11 / S3.19</p>
-            </div>
-
-            <div className="rounded-2xl border border-white/20 bg-white/10 p-3 text-center backdrop-blur-md">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-100">
-                Lệch điểm Δ ≥ 2.0
-              </p>
-              <p className="mt-1 font-mono text-2xl font-black text-sky-200">
-                {departmentVarianceCount}
-              </p>
-              <p className="text-[10px] text-emerald-100/80">Cần ký Calibration</p>
-            </div>
-
-            <div className="rounded-2xl border border-white/20 bg-white/10 p-3 text-center backdrop-blur-md">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-100">
-                Phiếu định biên
-              </p>
-              <p className="mt-1 font-mono text-2xl font-black text-white">
-                {departmentRequisitions.length}
-              </p>
-              <p className="text-[10px] text-emerald-100/80">Requisitions 1–1</p>
-            </div>
+            <button
+              type="button"
+              onClick={() =>
+                exportRankingToCsv(selectedJob, departmentCandidates, selectedJob.criteria)
+              }
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-2xl border border-white/25 bg-white/12 px-4 py-2.5 text-xs font-bold text-white backdrop-blur-xs transition-all hover:bg-white/20 active:scale-95"
+            >
+              <FileSpreadsheet className="h-4 w-4 text-emerald-200" aria-hidden="true" />
+              Xuất Ranking CSV
+            </button>
           </div>
         </div>
-      </div>
+
+        {/* Tier 2: Animated 4 Department KPI Cards */}
+        <StaggerGrid className="mt-5 grid grid-cols-2 gap-3 border-t border-white/15 pt-5 sm:grid-cols-4">
+          <StaggerItem className="rounded-2xl border border-white/20 bg-white/10 p-3.5 text-center backdrop-blur-xs">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-100">
+              Định biên lấp đầy
+            </p>
+            <p className="mt-1 font-mono text-2xl font-black text-white tabular-nums">
+              <AnimatedNumber value={totalFilledHeadcount} />
+              <span className="text-base font-bold text-emerald-100">/{totalTargetHeadcount}</span>
+            </p>
+            <p className="text-[10px] text-emerald-100/85 tabular-nums">
+              Trên {departmentJobs.length} vị trí tuyển dụng
+            </p>
+          </StaggerItem>
+
+          <StaggerItem className="rounded-2xl border border-white/20 bg-white/10 p-3.5 text-center backdrop-blur-xs">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-100">
+              Offer chờ duyệt
+            </p>
+            <p className="mt-1">
+              <AnimatedNumber
+                value={departmentOfferCandidates.filter((c) => !c.offerApprovedByHm).length}
+                className="font-mono text-2xl font-black text-amber-300 tabular-nums"
+              />
+            </p>
+            <p className="text-[10px] text-emerald-100/85">Chờ trưởng bộ phận ký</p>
+          </StaggerItem>
+
+          <StaggerItem className="rounded-2xl border border-white/20 bg-white/10 p-3.5 text-center backdrop-blur-xs">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-100">
+              Lệch điểm Δ ≥ 2.0
+            </p>
+            <p className="mt-1">
+              <AnimatedNumber
+                value={departmentVarianceCount}
+                className="font-mono text-2xl font-black text-sky-200 tabular-nums"
+              />
+            </p>
+            <p className="text-[10px] text-emerald-100/85">Cần họp hiệu chuẩn</p>
+          </StaggerItem>
+
+          <StaggerItem className="rounded-2xl border border-white/20 bg-white/10 p-3.5 text-center backdrop-blur-xs">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-100">
+              Phiếu định biên
+            </p>
+            <p className="mt-1">
+              <AnimatedNumber
+                value={departmentRequisitions.length}
+                className="font-mono text-2xl font-black text-white tabular-nums"
+              />
+            </p>
+            <p className="text-[10px] text-emerald-100/85">Đề xuất tuyển dụng</p>
+          </StaggerItem>
+        </StaggerGrid>
+      </RoleHeroBanner>
 
       {/* =========================================================================
-          SECTION 1: HM-OFFERS (CHỐT CHẶN PHÊ DUYỆT OFFER & NGÂN SÁCH — D11, S3.19)
+          SECTION 1: HM-OFFERS (CHỐT CHẶN PHÊ DUYỆT OFFER & NGÂN SÁCH)
          ========================================================================= */}
       {activeSection === 'hm-offers' && (
-        <div className="space-y-5">
+        <MotionSection key="hm-offers" className="space-y-5">
           {/* Interactive KPI Filter Pills */}
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             {[
@@ -738,7 +866,7 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
               },
               {
                 id: 'PENDING_HM' as const,
-                label: 'CHỜ HM PHÊ DUYỆT (D11)',
+                label: 'CHỜ TRƯỞNG BỘ PHẬN DUYỆT',
                 count: departmentOfferCandidates.filter((c) => !c.offerApprovedByHm).length,
                 sub: 'Chưa mở khóa chốt HIRED',
                 active: offerStatusFilter === 'PENDING_HM',
@@ -785,9 +913,10 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
                 <p className="truncate font-mono text-[10px] font-bold text-slate-500 uppercase">
                   {pill.label}
                 </p>
-                <p className="mt-1 font-mono text-2xl font-extrabold text-slate-900">
-                  {pill.count}
-                </p>
+                <AnimatedNumber
+                  value={pill.count}
+                  className="mt-1 block font-mono text-2xl font-extrabold text-slate-900 tabular-nums"
+                />
                 <p className="truncate text-[11px] text-slate-500">{pill.sub}</p>
               </button>
             ))}
@@ -798,44 +927,32 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
               <div>
                 <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                  <CheckCircle2 className="h-5 w-5 text-emerald-600" />
+                  <CheckCircle2 className="h-5 w-5 text-emerald-600" aria-hidden="true" />
                   Hàng Đợi Phê Duyệt Đề Nghị Nhận Việc ({filteredOffers.length} hồ sơ Offer)
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Theo quy tắc <strong>D11 (S3.19)</strong>, HR không thể chuyển ứng viên sang{' '}
-                  <code>HIRED</code> nếu chưa có chữ ký phê duyệt Offer của Hiring Manager.
+                  Theo quy định nội bộ, bộ phận Nhân sự chỉ có thể xác nhận trúng tuyển sau khi có chữ ký phê duyệt Offer của Trưởng bộ phận.
                 </p>
               </div>
 
               {/* View Mode Toggle */}
-              <div className="flex items-center gap-1 rounded-2xl border border-slate-200 bg-slate-50 p-1">
-                <button
-                  type="button"
-                  onClick={() => setOfferViewMode('CARDS')}
-                  className={cn(
-                    'inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition-all',
-                    offerViewMode === 'CARDS'
-                      ? 'bg-amber-500 text-slate-950 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900',
-                  )}
-                >
-                  <LayoutGrid className="h-3.5 w-3.5" />
-                  Thẻ Bento
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setOfferViewMode('TABLE')}
-                  className={cn(
-                    'inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition-all',
-                    offerViewMode === 'TABLE'
-                      ? 'bg-amber-500 text-slate-950 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900',
-                  )}
-                >
-                  <TableIcon className="h-3.5 w-3.5" />
-                  Bảng Chi Tiết
-                </button>
-              </div>
+              <AnimatedTabsList
+                layoutId="hm-offer-view-mode"
+                value={offerViewMode}
+                onValueChange={(val) => setOfferViewMode(val as 'CARDS' | 'TABLE')}
+                tabs={[
+                  {
+                    value: 'CARDS',
+                    label: 'Thẻ Bento',
+                    icon: <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />,
+                  },
+                  {
+                    value: 'TABLE',
+                    label: 'Bảng Chi Tiết',
+                    icon: <TableIcon className="h-3.5 w-3.5" aria-hidden="true" />,
+                  },
+                ]}
+              />
             </div>
 
             {/* Filter Toolbar */}
@@ -909,14 +1026,14 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
                   { value: 'ALL', label: 'Mọi trạng thái duyệt Offer' },
                   {
                     value: 'PENDING_HM',
-                    label: 'Chờ HM phê duyệt',
-                    badge: 'Pending D11',
+                    label: 'Chờ Trưởng bộ phận duyệt',
+                    badge: 'Chờ duyệt',
                     badgeColor: 'bg-amber-50 text-amber-800',
                   },
                   {
                     value: 'APPROVED_HM',
-                    label: 'HM đã phê duyệt',
-                    badge: 'Approved',
+                    label: 'Trưởng bộ phận đã duyệt',
+                    badge: 'Đã duyệt',
                     badgeColor: 'bg-emerald-50 text-emerald-700',
                   },
                 ]}
@@ -943,21 +1060,21 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
                 offerScopeFilter !== 'MY_DEPT' ||
                 offerStatusFilter !== 'ALL' ||
                 offerJobFilter !== 'ALL') && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOfferSearch('');
-                    setOfferScopeFilter('MY_DEPT');
-                    setOfferStatusFilter('ALL');
-                    setOfferJobFilter('ALL');
-                    setOfferPage(1);
-                  }}
-                  className="inline-flex cursor-pointer items-center gap-1 rounded-2xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
-                >
-                  <RotateCcw className="h-3 w-3 text-slate-400" />
-                  Đặt lại lọc
-                </button>
-              )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOfferSearch('');
+                      setOfferScopeFilter('MY_DEPT');
+                      setOfferStatusFilter('ALL');
+                      setOfferJobFilter('ALL');
+                      setOfferPage(1);
+                    }}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-2xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                  >
+                    <RotateCcw className="h-3 w-3 text-slate-400" />
+                    Đặt lại lọc
+                  </button>
+                )}
             </div>
           </div>
 
@@ -979,21 +1096,24 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
                 const m = computeCandidateMetrics(cand, candJob.criteria);
                 const isPassedThreshold =
                   m.overallScore !== null && m.overallScore >= candJob.passScoreThreshold;
+                const visibleSheets = cand.sheets.slice(0, 2);
+                const extraSheetsCount = Math.max(0, cand.sheets.length - visibleSheets.length);
 
                 return (
                   <div
                     key={cand.id}
                     className={cn(
-                      'flex flex-col justify-between rounded-3xl border p-6 transition-all shadow-xs',
+                      'flex h-full flex-col justify-between rounded-3xl border p-5 shadow-xs transition-all',
                       cand.offerApprovedByHm
-                        ? 'border-emerald-300 bg-emerald-50/20'
-                        : 'border-slate-200/90 bg-white hover:border-emerald-300',
+                        ? 'border-emerald-300 bg-emerald-50/20 hover:shadow-sm'
+                        : 'border-slate-200/90 bg-white hover:border-emerald-300 hover:shadow-sm',
                     )}
                   >
                     <div>
-                      <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-4">
-                        <div>
-                          <div className="flex flex-wrap items-center gap-2">
+                      {/* Fixed-height Header with RowSettingsMenu */}
+                      <div className="flex min-h-[4.25rem] items-start justify-between gap-3 border-b border-slate-100 pb-3.5">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <span className="rounded-lg bg-emerald-100 px-2.5 py-0.5 font-mono text-[10px] font-bold text-emerald-800">
                               {candJob.title}
                             </span>
@@ -1002,139 +1122,176 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
                             </span>
                             {cand.isReturningCandidate && (
                               <span className="rounded-lg bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
-                                Ứng viên cũ (D09)
+                                Ứng viên từng ứng tuyển
                               </span>
                             )}
                           </div>
-                          <h3 className="mt-2 text-lg font-extrabold text-slate-900">
+                          <h3
+                            title={cand.fullName}
+                            className="mt-2 truncate text-base font-extrabold text-slate-900"
+                          >
                             {cand.fullName}
                           </h3>
-                          <p className="text-xs text-slate-500">
+                          <p className="truncate text-[11px] text-slate-500">
                             {cand.email} · {cand.phone}
                           </p>
                         </div>
 
-                        <div className="text-right">
-                          <span
+                        <RowSettingsMenu
+                          compact
+                          accent="emerald"
+                          label="Cài đặt"
+                          ariaLabel={`Thao tác Offer ${cand.fullName}`}
+                          items={[
+                            {
+                              key: '360',
+                              label: 'Xem Hồ sơ 360°',
+                              description: 'CV PDF, điểm hội đồng & log phỏng vấn',
+                              icon: Eye,
+                              tone: 'indigo',
+                              onClick: () => onOpenCandidate360(cand.id),
+                            },
+                            {
+                              key: 'approve',
+                              label: cand.offerApprovedByHm
+                                ? 'Xem / Thu hồi Duyệt Offer'
+                                : 'Thẩm định & Phê duyệt Offer',
+                              description: 'Kiểm tra ngân sách phòng ban & ký duyệt Offer',
+                              icon: CheckCircle2,
+                              tone: 'emerald',
+                              onClick: () => setApproveModalCand(cand),
+                            },
+                            ...(!cand.offerApprovedByHm
+                              ? ([
+                                  {
+                                    key: 'reject-offer',
+                                    label: 'Yêu cầu điều chỉnh Offer',
+                                    description: 'Gửi phản hồi điều chỉnh lương/phúc lợi cho HR',
+                                    icon: AlertTriangle,
+                                    tone: 'danger',
+                                    dividerBefore: true,
+                                    onClick: () => {
+                                      setRejectOfferCandidate(cand);
+                                      setRejectOfferReason('');
+                                    },
+                                  },
+                                ] satisfies RowActionItem[])
+                              : []),
+                          ]}
+                        />
+                      </div>
+
+                      {/* 3-Column Emerald Budget & Score KPI Strip */}
+                      <div className="mt-4 grid grid-cols-3 gap-2 rounded-2xl border border-emerald-100 bg-emerald-50/40 p-3 text-center">
+                        <div className="min-w-0">
+                          <p className="text-[10px] font-semibold text-slate-500 uppercase">
+                            Lương đề xuất
+                          </p>
+                          <p
+                            title={cand.offerSalary}
+                            className="mt-0.5 truncate font-mono text-xs font-extrabold tabular-nums text-emerald-700"
+                          >
+                            {cand.offerSalary}
+                          </p>
+                        </div>
+                        <div className="min-w-0 border-x border-emerald-200/70 px-1.5">
+                          <p className="text-[10px] font-semibold text-slate-500 uppercase">
+                            Trần ngân sách
+                          </p>
+                          <p
+                            title={candJob.salaryRange}
+                            className="mt-0.5 truncate font-mono text-xs font-bold tabular-nums text-slate-800"
+                          >
+                            {candJob.salaryRange}
+                          </p>
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-[10px] font-semibold text-slate-500 uppercase">
+                            Điểm hội đồng
+                          </p>
+                          <p
                             className={cn(
-                              'inline-block rounded-2xl px-3.5 py-1.5 font-mono text-sm font-black tabular-nums ring-1',
-                              isPassedThreshold
-                                ? 'bg-emerald-50 text-emerald-800 ring-emerald-300'
-                                : 'bg-amber-50 text-amber-900 ring-amber-300',
+                              'mt-0.5 font-mono text-xs font-black tabular-nums',
+                              isPassedThreshold ? 'text-emerald-700' : 'text-amber-700',
                             )}
                           >
-                            S = {m.overallScore !== null ? m.overallScore.toFixed(2) : '—'} / 5.00
-                          </span>
-                          <p className="mt-1 text-[10px] font-semibold text-slate-500">
-                            Ngưỡng chuẩn Job: ≥ {candJob.passScoreThreshold.toFixed(1)}
+                            {m.overallScore !== null ? m.overallScore.toFixed(2) : '—'} /{' '}
+                            {candJob.passScoreThreshold.toFixed(1)}
                           </p>
                         </div>
                       </div>
 
-                      {/* Compensation Box */}
-                      <div className="mt-4 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-4 text-xs space-y-2">
-                        <div className="flex items-center justify-between border-b border-slate-200/60 pb-2">
-                          <span className="font-semibold text-slate-600">
-                            Mức lương đề xuất (Gross):
-                          </span>
-                          <span className="font-mono text-sm font-black text-emerald-700">
-                            {cand.offerSalary}
-                          </span>
+                      {/* Fixed-height Panel Recommendations Summary */}
+                      <div className="mt-3.5 min-h-[76px] space-y-1.5">
+                        <div className="flex items-center justify-between text-[10px] font-bold text-slate-600 uppercase">
+                          <span>Khuyến nghị Hội đồng ({cand.sheets.length} giám khảo)</span>
+                          {extraSheetsCount > 0 && (
+                            <span className="rounded-md bg-emerald-50 px-1.5 py-0.5 font-mono text-emerald-700">
+                              +{extraSheetsCount} giám khảo khác
+                            </span>
+                          )}
                         </div>
-                        <div className="flex items-center justify-between border-b border-slate-200/60 pb-2">
-                          <span className="font-semibold text-slate-600">
-                            Khung ngân sách Job:
-                          </span>
-                          <span className="font-mono text-xs font-bold text-slate-700">
-                            {candJob.salaryRange}
-                          </span>
-                        </div>
-                        {cand.offerBenefits && (
-                          <div>
-                            <span className="font-semibold text-slate-600">Phúc lợi đi kèm:</span>
-                            <p className="mt-0.5 text-slate-700">{cand.offerBenefits}</p>
+                        {visibleSheets.length === 0 ? (
+                          <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/50 px-3 py-2 text-[11px] italic text-slate-400">
+                            Chưa có phiếu khuyến nghị từ hội đồng.
                           </div>
-                        )}
-                      </div>
-
-                      {/* Panel Recommendations */}
-                      <div className="mt-4 space-y-1.5">
-                        <p className="text-[11px] font-bold text-slate-700 uppercase">
-                          Khuyến nghị từ Hội đồng phỏng vấn ({cand.sheets.length} giám khảo):
-                        </p>
-                        {cand.sheets.map((s) => (
-                          <div
-                            key={s.interviewerId}
-                            className="flex items-center justify-between rounded-xl border border-slate-100 bg-white px-3 py-2 text-[11px]"
-                          >
-                            <span className="font-bold text-slate-800">{s.interviewerName}</span>
-                            <div className="flex items-center gap-2">
-                              <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono font-bold text-slate-800">
+                        ) : (
+                          visibleSheets.map((s) => (
+                            <div
+                              key={s.interviewerId}
+                              className="flex items-center justify-between gap-2 rounded-xl border border-slate-100 bg-slate-50/60 px-3 py-1.5 text-[11px]"
+                            >
+                              <span className="truncate font-bold text-slate-800">
+                                {s.interviewerName}
+                              </span>
+                              <span className="shrink-0 rounded-md bg-white px-2 py-0.5 font-mono text-[10px] font-bold text-slate-800 ring-1 ring-slate-200/80">
                                 {s.recommendation}
                               </span>
-                              {s.comment && (
-                                <span className="max-w-[200px] truncate italic text-slate-500">
-                                  "{s.comment}"
-                                </span>
-                              )}
                             </div>
-                          </div>
-                        ))}
+                          ))
+                        )}
                       </div>
                     </div>
 
-                    <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
+                    {/* Streamlined Footer: Status + Single Primary CTA */}
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3.5">
                       <div>
                         {cand.offerApprovedByHm ? (
-                          <span className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-800 ring-1 ring-emerald-200">
-                            <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                            Đã ký duyệt bởi {cand.offerApprovedByName || currentUser.fullName}
+                          <span className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-800 ring-1 ring-emerald-200">
+                            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                            Đã ký: {cand.offerApprovedByName || currentUser.fullName}
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-700">
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-700">
                             <Clock className="h-3.5 w-3.5" />
-                            Chờ phê duyệt D11 để mở khóa HIRED
+                            Chờ phê duyệt
                           </span>
                         )}
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => onOpenCandidate360(cand.id)}
-                          className="cursor-pointer rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
-                        >
-                          Hồ sơ 360°
-                        </button>
-
-                        {!cand.offerApprovedByHm && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setRejectOfferCandidate(cand);
-                              setRejectOfferReason('');
-                            }}
-                            className="cursor-pointer rounded-xl border border-red-200 bg-red-50/60 px-3 py-2 text-xs font-bold text-red-700 hover:bg-red-100"
-                          >
-                            Yêu cầu điều chỉnh
-                          </button>
+                      <button
+                        type="button"
+                        onClick={() => setApproveModalCand(cand)}
+                        className={cn(
+                          'inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold shadow-xs transition-all active:scale-95',
+                          cand.offerApprovedByHm
+                            ? 'border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                            : 'bg-emerald-600 text-white hover:bg-emerald-500',
                         )}
-
-                        <button
-                          type="button"
-                          onClick={() => setApproveModalCand(cand)}
-                          className={cn(
-                            'cursor-pointer rounded-xl px-4 py-2 text-xs font-extrabold shadow-xs transition-all active:scale-95',
-                            cand.offerApprovedByHm
-                              ? 'border border-slate-300 bg-slate-100 text-slate-700 hover:bg-slate-200'
-                              : 'border border-amber-300/80 bg-amber-500 hover:bg-amber-400 text-slate-950',
-                          )}
-                        >
-                          {cand.offerApprovedByHm
-                            ? 'Xem / Thu hồi Duyệt'
-                            : '✓ Thẩm Định & Phê Duyệt Offer'}
-                        </button>
-                      </div>
+                      >
+                        {cand.offerApprovedByHm ? (
+                          <>
+                            <span>Chi tiết duyệt</span>
+                            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                          </>
+                        ) : (
+                          <>
+                            <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Phê duyệt Offer</span>
+                            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                          </>
+                        )}
+                      </button>
                     </div>
                   </div>
                 );
@@ -1151,7 +1308,7 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
                       <th className="px-3.5 py-3.5">Vị Trí & Phòng Ban</th>
                       <th className="px-3.5 py-3.5 text-center">Điểm Tổng Hợp S</th>
                       <th className="px-3.5 py-3.5">Mức Lương Đề Nghị</th>
-                      <th className="px-3.5 py-3.5 text-center">Trạng Thái Chốt D11</th>
+                      <th className="px-3.5 py-3.5 text-center">Trạng Thái Phê Duyệt</th>
                       <th className="px-4 py-3.5 text-right">Thao Tác</th>
                     </tr>
                   </thead>
@@ -1171,38 +1328,53 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
                               {candJob.department}
                             </span>
                           </td>
-                          <td className="px-3.5 py-3.5 text-center font-mono font-extrabold text-slate-900">
+                          <td className="px-3.5 py-3.5 text-center font-mono font-extrabold text-slate-900 tabular-nums">
                             {m.overallScore !== null ? m.overallScore.toFixed(2) : '—'} / 5.0
                           </td>
-                          <td className="px-3.5 py-3.5 font-mono font-bold text-emerald-700">
+                          <td className="px-3.5 py-3.5 font-mono font-bold text-emerald-700 tabular-nums">
                             {cand.offerSalary}
                           </td>
                           <td className="px-3.5 py-3.5 text-center">
                             {cand.offerApprovedByHm ? (
-                              <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-bold text-emerald-800 ring-1 ring-emerald-200">
-                                ✓ Đã phê duyệt
+                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-bold text-emerald-800 ring-1 ring-emerald-200">
+                                <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-600" aria-hidden="true" />
+                                Đã phê duyệt
                               </span>
                             ) : (
-                              <span className="rounded-full bg-amber-50 px-2.5 py-1 text-[10px] font-bold text-amber-800 ring-1 ring-amber-200">
-                                ⏳ Chờ HM duyệt
+                              <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 text-[10px] font-bold text-amber-800 ring-1 ring-amber-200">
+                                <Clock className="h-3 w-3 shrink-0 text-amber-600" aria-hidden="true" />
+                                Chờ HM duyệt
                               </span>
                             )}
                           </td>
-                          <td className="px-4 py-3.5 text-right space-x-1.5">
-                            <button
-                              type="button"
-                              onClick={() => onOpenCandidate360(cand.id)}
-                              className="cursor-pointer rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
-                            >
-                              360°
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setApproveModalCand(cand)}
-                              className="cursor-pointer rounded-xl border border-amber-300/80 bg-amber-500 hover:bg-amber-400 px-3 py-1.5 text-xs font-extrabold text-slate-950"
-                            >
-                              {cand.offerApprovedByHm ? 'Chi tiết duyệt' : 'Phê duyệt →'}
-                            </button>
+                          <td className="px-4 py-3.5 text-right">
+                            <RowSettingsMenu
+                              compact
+                              accent="emerald"
+                              label="Cài đặt"
+                              ariaLabel={`Thao tác Offer ${cand.fullName}`}
+                              items={[
+                                {
+                                  key: '360',
+                                  label: 'Xem Hồ sơ 360°',
+                                  description: 'CV PDF, điểm hội đồng & log phỏng vấn',
+                                  icon: Eye,
+                                  tone: 'indigo',
+                                  onClick: () => onOpenCandidate360(cand.id),
+                                },
+                                {
+                                  key: 'offer-approve',
+                                  label: cand.offerApprovedByHm
+                                    ? 'Xem chi tiết phê duyệt'
+                                    : 'Phê duyệt Offer',
+                                  description: 'Kiểm tra ngân sách phòng ban & ký duyệt',
+                                  icon: CheckCircle2,
+                                  tone: cand.offerApprovedByHm ? 'blue' : 'emerald',
+                                  dividerBefore: true,
+                                  onClick: () => setApproveModalCand(cand),
+                                },
+                              ]}
+                            />
                           </td>
                         </tr>
                       );
@@ -1226,65 +1398,53 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
               itemName="đề nghị nhận việc"
             />
           )}
-        </div>
+        </MotionSection>
       )}
 
       {/* =========================================================================
           SECTION 2: HM-REQUISITIONS (ĐỊNH BIÊN & THIẾT KẾ BAREM TRỌNG SỐ ∑w = 100%)
          ========================================================================= */}
       {activeSection === 'hm-requisitions' && (
-        <div className="space-y-5">
+        <MotionSection key="hm-requisitions" className="space-y-5">
           {/* Top Filter & Action Card */}
           <div className="rounded-3xl border border-slate-200/90 bg-white p-5 shadow-xs">
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4">
               <div>
                 <h2 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
-                  <FileCheck2 className="h-5 w-5 text-emerald-600" />
-                  Quản Trị Yêu Cầu Định Biên & Thiết Kế Barem Trọng Số ({filteredRequisitions.length}{' '}
+                  <FileCheck2 className="h-5 w-5 text-emerald-600" aria-hidden="true" />
+                  Quản Trị Yêu Cầu Định Biên &amp; Thiết Kế Barem Trọng Số ({filteredRequisitions.length}{' '}
                   phiếu)
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Khởi tạo phiếu định biên (Requisition 1–1 theo D14) và cấu hình bộ tiêu chí chấm
-                  điểm ($\sum w_i = 100\%$ theo D04) cho từng vị trí thuộc phòng {hmDepartment}.
+                  Khởi tạo phiếu định biên và cấu hình bộ tiêu chí chấm điểm (∑wᵢ = 100%) cho từng vị trí thuộc phòng {hmDepartment}.
                 </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5">
-                <div className="flex items-center gap-1 rounded-2xl border border-slate-200 bg-slate-50 p-1">
-                  <button
-                    type="button"
-                    onClick={() => setReqViewMode('CARDS')}
-                    className={cn(
-                      'inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition-all',
-                      reqViewMode === 'CARDS'
-                        ? 'bg-amber-500 text-slate-950 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900',
-                    )}
-                  >
-                    <LayoutGrid className="h-3.5 w-3.5" />
-                    Thẻ Bento
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setReqViewMode('TABLE')}
-                    className={cn(
-                      'inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition-all',
-                      reqViewMode === 'TABLE'
-                        ? 'bg-amber-500 text-slate-950 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900',
-                    )}
-                  >
-                    <TableIcon className="h-3.5 w-3.5" />
-                    Bảng Chi Tiết
-                  </button>
-                </div>
+                <AnimatedTabsList
+                  layoutId="hm-req-view-mode"
+                  value={reqViewMode}
+                  onValueChange={(val) => setReqViewMode(val as 'CARDS' | 'TABLE')}
+                  tabs={[
+                    {
+                      value: 'CARDS',
+                      label: 'Thẻ Bento',
+                      icon: <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />,
+                    },
+                    {
+                      value: 'TABLE',
+                      label: 'Bảng Chi Tiết',
+                      icon: <TableIcon className="h-3.5 w-3.5" aria-hidden="true" />,
+                    },
+                  ]}
+                />
 
                 <button
                   type="button"
                   onClick={() => setIsCreateReqOpen(true)}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-2xl border border-amber-300/80 bg-amber-500 hover:bg-amber-400 px-4 py-2 text-xs font-extrabold text-slate-950 shadow-xs transition-all active:scale-95"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 px-4 py-2 text-xs font-extrabold text-white shadow-sm transition-all active:scale-95"
                 >
-                  <Plus className="h-4 w-4" />
+                  <Plus className="h-4 w-4" aria-hidden="true" />
                   Tạo Yêu Cầu Định Biên Mới
                 </button>
               </div>
@@ -1367,16 +1527,16 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
                   setReqPage(1);
                 }}
                 options={[
-                  { value: 'ALL', label: 'Mọi trạng thái liên kết Job (D14)' },
+                  { value: 'ALL', label: 'Mọi trạng thái liên kết Vị trí' },
                   {
                     value: 'LINKED',
-                    label: 'Đã khởi tạo Chiến dịch Job 1–1',
-                    badge: 'Linked',
+                    label: 'Đã khởi tạo Vị trí tuyển dụng',
+                    badge: 'Đã mở',
                     badgeColor: 'bg-sky-50 text-sky-700',
                   },
                   {
                     value: 'UNLINKED',
-                    label: 'Chưa tạo Job',
+                    label: 'Chưa tạo Vị trí',
                     badge: 'Unlinked',
                     badgeColor: 'bg-slate-100 text-slate-700',
                   },
@@ -1471,27 +1631,39 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
                           </div>
                         </div>
 
-                        {linkedJob && (
-                          <div className="flex flex-col gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => handleOpenBaremModal(linkedJob)}
-                              className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-amber-300/80 bg-amber-500 hover:bg-amber-400 px-3.5 py-2 text-xs font-extrabold text-slate-950 shadow-2xs"
-                            >
-                              <Sliders className="h-3.5 w-3.5" />
-                              Cấu Hình Barem (∑w=100%)
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onSelectJobId(linkedJob.id);
-                                onSelectSection('hm-pipeline');
-                              }}
-                              className="inline-flex cursor-pointer items-center justify-center gap-1 rounded-xl border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
-                            >
-                              Xem Phễu Ứng Viên →
-                            </button>
-                          </div>
+                        {linkedJob ? (
+                          <RowSettingsMenu
+                            compact
+                            accent="emerald"
+                            label="Cài đặt"
+                            ariaLabel={`Thao tác phiếu định biên ${req.title}`}
+                            items={[
+                              {
+                                key: 'barem',
+                                label: 'Cấu hình Barem (∑w=100%)',
+                                description: `${linkedJob.criteria.length} tiêu chí đánh giá chuyên môn`,
+                                icon: Sliders,
+                                tone: 'amber',
+                                onClick: () => handleOpenBaremModal(linkedJob),
+                              },
+                              {
+                                key: 'pipeline',
+                                label: 'Xem Phễu Ứng Viên',
+                                description: `Mở Pipeline Job #${linkedJob.id} (${applicantCount} hồ sơ)`,
+                                icon: ArrowRight,
+                                tone: 'emerald',
+                                dividerBefore: true,
+                                onClick: () => {
+                                  onSelectJobId(linkedJob.id);
+                                  onSelectSection('hm-pipeline');
+                                },
+                              },
+                            ]}
+                          />
+                        ) : (
+                          <span className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] font-semibold italic text-slate-400">
+                            Chờ HR khởi tạo Job
+                          </span>
                         )}
                       </div>
                     </div>
@@ -1510,7 +1682,7 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
                       <th className="px-3.5 py-3.5">Khung Lương Dự Kiến</th>
                       <th className="px-3.5 py-3.5 text-center">Định Biên</th>
                       <th className="px-3.5 py-3.5 text-center">Trạng Thái</th>
-                      <th className="px-3.5 py-3.5 text-center">Liên Kết Job (D14)</th>
+                      <th className="px-3.5 py-3.5 text-center">Vị Trí Tuyển Dụng</th>
                       <th className="px-4 py-3.5 text-right">Thao Tác</th>
                     </tr>
                   </thead>
@@ -1527,10 +1699,10 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
                               #{req.id} · Tạo ngày {req.createdAt}
                             </p>
                           </td>
-                          <td className="px-3.5 py-3.5 font-mono font-bold text-emerald-700">
+                          <td className="px-3.5 py-3.5 font-mono font-bold text-emerald-700 tabular-nums">
                             {req.salaryRange}
                           </td>
-                          <td className="px-3.5 py-3.5 text-center font-mono font-bold">
+                          <td className="px-3.5 py-3.5 text-center font-mono font-bold tabular-nums">
                             {currentFilled} / {currentHeadcount}
                           </td>
                           <td className="px-3.5 py-3.5 text-center">
@@ -1555,27 +1727,40 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
                               <span className="text-slate-400 italic">Chờ HR khởi tạo</span>
                             )}
                           </td>
-                          <td className="px-4 py-3.5 text-right space-x-1.5">
-                            {linkedJob && (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenBaremModal(linkedJob)}
-                                  className="cursor-pointer rounded-xl border border-amber-300/80 bg-amber-500 hover:bg-amber-400 px-3 py-1.5 text-xs font-extrabold text-slate-950"
-                                >
-                                  Barem ∑w=100%
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    onSelectJobId(linkedJob.id);
-                                    onSelectSection('hm-pipeline');
-                                  }}
-                                  className="cursor-pointer rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
-                                >
-                                  Pipeline →
-                                </button>
-                              </>
+                          <td className="px-4 py-3.5 text-right">
+                            {linkedJob ? (
+                              <RowSettingsMenu
+                                compact
+                                accent="emerald"
+                                label="Cài đặt"
+                                ariaLabel={`Thao tác phiếu định biên ${req.title}`}
+                                items={[
+                                  {
+                                    key: 'barem',
+                                    label: 'Thiết lập Barem (∑w=100%)',
+                                    description: `${linkedJob.criteria.length} tiêu chí đánh giá chuyên môn`,
+                                    icon: Sliders,
+                                    tone: 'amber',
+                                    onClick: () => handleOpenBaremModal(linkedJob),
+                                  },
+                                  {
+                                    key: 'pipeline',
+                                    label: 'Xem Pipeline tuyển dụng',
+                                    description: `Mở bảng theo dõi ứng viên Job #${linkedJob.id}`,
+                                    icon: ArrowRight,
+                                    tone: 'indigo',
+                                    dividerBefore: true,
+                                    onClick: () => {
+                                      onSelectJobId(linkedJob.id);
+                                      onSelectSection('hm-pipeline');
+                                    },
+                                  },
+                                ]}
+                              />
+                            ) : (
+                              <span className="text-[11px] text-slate-400 italic">
+                                Chờ tạo Job
+                              </span>
                             )}
                           </td>
                         </tr>
@@ -1600,19 +1785,19 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
               itemName="phiếu yêu cầu định biên"
             />
           )}
-        </div>
+        </MotionSection>
       )}
 
       {/* =========================================================================
           SECTION 3: HM-PIPELINE (GIÁM SÁT PHỄU ỨNG VIÊN BỘ PHẬN)
          ========================================================================= */}
       {activeSection === 'hm-pipeline' && (
-        <div className="space-y-5">
+        <MotionSection key="hm-pipeline" className="space-y-5">
           <div className="rounded-3xl border border-slate-200/90 bg-white p-5 shadow-xs space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
               <div>
                 <h2 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
-                  <Users className="h-5 w-5 text-emerald-600" />
+                  <Users className="h-5 w-5 text-emerald-600" aria-hidden="true" />
                   Phễu Ứng Viên Tuyển Dụng Phòng {hmDepartment} ({filteredPipelineCandidates.length}{' '}
                   ứng viên)
                 </h2>
@@ -1637,34 +1822,23 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
                   icon={Briefcase}
                 />
 
-                <div className="flex items-center gap-1 rounded-2xl border border-slate-200 bg-slate-50 p-1">
-                  <button
-                    type="button"
-                    onClick={() => setPipeViewMode('TABLE')}
-                    className={cn(
-                      'inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition-all',
-                      pipeViewMode === 'TABLE'
-                        ? 'bg-amber-500 text-slate-950 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900',
-                    )}
-                  >
-                    <TableIcon className="h-3.5 w-3.5" />
-                    Bảng Phân Trang
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPipeViewMode('BOARD')}
-                    className={cn(
-                      'inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition-all',
-                      pipeViewMode === 'BOARD'
-                        ? 'bg-amber-500 text-slate-950 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900',
-                    )}
-                  >
-                    <LayoutGrid className="h-3.5 w-3.5" />
-                    Cột 6 Vòng
-                  </button>
-                </div>
+                <AnimatedTabsList
+                  layoutId="hm-pipe-view-mode"
+                  value={pipeViewMode}
+                  onValueChange={(val) => setPipeViewMode(val as 'TABLE' | 'BOARD')}
+                  tabs={[
+                    {
+                      value: 'TABLE',
+                      label: 'Bảng Phân Trang',
+                      icon: <TableIcon className="h-3.5 w-3.5" aria-hidden="true" />,
+                    },
+                    {
+                      value: 'BOARD',
+                      label: 'Cột 6 Vòng',
+                      icon: <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />,
+                    },
+                  ]}
+                />
               </div>
             </div>
 
@@ -1752,7 +1926,7 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
                   },
                   {
                     value: 'HM_APPROVED',
-                    label: 'Đã duyệt Offer (D11)',
+                    label: 'Đã duyệt Offer',
                     badgeColor: 'bg-sky-50 text-sky-700',
                   },
                 ]}
@@ -1807,16 +1981,24 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
                               {cand.stageCode}
                             </span>
                           </td>
-                          <td className="px-3.5 py-3.5 text-center font-mono text-[11px]">
+                          <td className="px-3.5 py-3.5 text-center font-mono text-[11px] tabular-nums">
                             {m.submittedCount}/{m.panelSize} phiếu
                           </td>
-                          <td className="px-3.5 py-3.5 text-center font-mono font-extrabold text-slate-900">
-                            {m.overallScore !== null ? m.overallScore.toFixed(2) : '🔒 Blind'}
+                          <td className="px-3.5 py-3.5 text-center font-mono font-extrabold text-slate-900 tabular-nums">
+                            {m.overallScore !== null ? (
+                              m.overallScore.toFixed(2)
+                            ) : (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500">
+                                <Lock className="h-3 w-3 text-amber-500" aria-hidden="true" />
+                                Đang bảo mật
+                              </span>
+                            )}
                           </td>
                           <td className="px-3.5 py-3.5 space-x-1">
                             {cand.offerApprovedByHm && (
-                              <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
-                                ✓ Đã duyệt Offer
+                              <span className="inline-flex items-center gap-1 rounded-md bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                                <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-600" aria-hidden="true" />
+                                Đã duyệt Offer
                               </span>
                             )}
                             {m.hasVarianceAlert && !cand.calibrated && (
@@ -1830,23 +2012,56 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
                               </span>
                             )}
                           </td>
-                          <td className="px-4 py-3.5 text-right space-x-1.5">
-                            <button
-                              type="button"
-                              onClick={() => onOpenCandidate360(cand.id)}
-                              className="cursor-pointer rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
-                            >
-                              Hồ sơ 360°
-                            </button>
-                            {cand.stageCode === 'OFFER' && (
-                              <button
-                                type="button"
-                                onClick={() => setApproveModalCand(cand)}
-                                className="cursor-pointer rounded-xl border border-amber-300/80 bg-amber-500 hover:bg-amber-400 px-3 py-1.5 text-xs font-extrabold text-slate-950"
-                              >
-                                Duyệt Offer
-                              </button>
-                            )}
+                          <td className="px-4 py-3.5 text-right">
+                            <RowSettingsMenu
+                              compact
+                              accent="emerald"
+                              label="Cài đặt"
+                              ariaLabel={`Thao tác ứng viên ${cand.fullName}`}
+                              items={[
+                                {
+                                  key: '360',
+                                  label: 'Xem Hồ sơ 360°',
+                                  description: 'CV PDF, điểm hội đồng & log chuyển vòng',
+                                  icon: Eye,
+                                  tone: 'indigo',
+                                  onClick: () => onOpenCandidate360(cand.id),
+                                },
+                                ...(cand.stageCode === 'OFFER'
+                                  ? ([
+                                    {
+                                      key: 'approve-offer',
+                                      label: cand.offerApprovedByHm
+                                        ? 'Chi tiết duyệt Offer'
+                                        : 'Phê duyệt Offer',
+                                      description: 'Kiểm tra ngân sách & phê duyệt Offer',
+                                      icon: CheckCircle2,
+                                      tone: 'emerald',
+                                      dividerBefore: true,
+                                      onClick: () => setApproveModalCand(cand),
+                                    },
+                                  ] satisfies RowActionItem[])
+                                  : []),
+                                ...(m.hasVarianceAlert && !m.isDisqualified
+                                  ? ([
+                                    {
+                                      key: 'calibrate',
+                                      label: cand.calibrated
+                                        ? 'Xem / Sửa Biên bản'
+                                        : 'Ký Biên bản Hiệu chuẩn',
+                                      description: 'Giải trình độ lệch điểm hội đồng',
+                                      icon: Scale,
+                                      tone: 'amber',
+                                      dividerBefore: cand.stageCode !== 'OFFER',
+                                      onClick: () => {
+                                        setCalibratingCandidate(cand);
+                                        setCalibrationNoteInput(cand.calibrationNote || '');
+                                      },
+                                    },
+                                  ] satisfies RowActionItem[])
+                                  : []),
+                              ]}
+                            />
                           </td>
                         </tr>
                       );
@@ -1871,7 +2086,7 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
                       <span className="font-mono text-xs font-extrabold text-slate-800 uppercase">
                         {stg}
                       </span>
-                      <span className="rounded-full bg-white px-2 py-0.5 font-mono text-[10px] font-bold text-slate-600 shadow-2xs">
+                      <span className="rounded-full bg-white px-2 py-0.5 font-mono text-[10px] font-bold text-slate-600 shadow-2xs tabular-nums">
                         {candsInStage.length}
                       </span>
                     </div>
@@ -1879,17 +2094,18 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
                       {candsInStage.map((cand) => {
                         const m = computeCandidateMetrics(cand, selectedJob.criteria);
                         return (
-                          <div
+                          <button
                             key={cand.id}
+                            type="button"
                             onClick={() => onOpenCandidate360(cand.id)}
-                            className="group cursor-pointer rounded-2xl border border-slate-200 bg-white p-3 shadow-xs transition-all hover:border-emerald-400 hover:shadow-md"
+                            className="group w-full cursor-pointer rounded-2xl border border-slate-200 bg-white p-3 text-left shadow-xs transition-all hover:border-emerald-400 hover:shadow-md"
                           >
                             <div className="flex items-start justify-between gap-1">
                               <h4 className="text-xs font-bold text-slate-900 group-hover:text-emerald-700">
                                 {cand.fullName}
                               </h4>
                               {m.overallScore !== null && (
-                                <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-700">
+                                <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-700 tabular-nums">
                                   {m.overallScore.toFixed(1)}
                                 </span>
                               )}
@@ -1897,7 +2113,7 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
                             <p className="mt-1 line-clamp-1 text-[11px] text-slate-500">
                               {cand.experience}
                             </p>
-                          </div>
+                          </button>
                         );
                       })}
                     </div>
@@ -1920,29 +2136,28 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
               itemName="ứng viên trong phễu"
             />
           )}
-        </div>
+        </MotionSection>
       )}
 
       {/* =========================================================================
-          SECTION 4: HM-CALIBRATION (CHỦ TRÌ CALIBRATION & BẢNG XẾP HẠNG — Δ_i ≥ 2.0)
+          SECTION 4: HM-CALIBRATION (CHỦ TRÌ CALIBRATION & BẢNG XẾP HẠNG — Δᵢ ≥ 2.0)
          ========================================================================= */}
       {activeSection === 'hm-calibration' && (
-        <div className="space-y-5">
+        <MotionSection key="hm-calibration" className="space-y-5">
           <div className="rounded-3xl border border-slate-200/90 bg-white p-5 shadow-xs space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
-              <div>
-                <h2 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
-                  <Scale className="h-5 w-5 text-violet-600" />
-                  Bảng Xếp Hạng & Họp Hiệu Chỉnh Điểm Lệch Calibration ($\Delta_i \ge 2.0$ — S4.16–S4.19)
+            {/* Row 1: Section Title (Left) & Job Scope + Export CSV (Right) */}
+            <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 lg:flex-row lg:items-center lg:justify-between">
+              <div className="min-w-0">
+                <h2 className="flex items-center gap-2 text-base font-extrabold text-slate-900">
+                  <Scale className="h-5 w-5 shrink-0 text-emerald-600" />
+                  <span>Bảng Xếp Hạng &amp; Hiệu Chuẩn Điểm (Δᵢ ≥ 2.0)</span>
                 </h2>
-                <p className="text-xs text-slate-500">
-                  Xếp hạng ứng viên theo điểm tổng $S$ giảm dần. Khi $\Delta_i = \max - \min \ge
-                  2.0$, Hiring Manager chủ trì họp và ký biên bản Calibration ($\ge 10$ ký tự) để mở
-                  khóa vòng Offer.
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Xếp hạng ứng viên theo điểm tổng hợp giảm dần; ký biên bản hiệu chuẩn (tối thiểu 10 ký tự) khi có chênh lệch lớn giữa các giám khảo.
                 </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex shrink-0 flex-wrap items-center gap-2.5">
                 <ModernSelect<number>
                   value={selectedJob.id}
                   onChange={(val) => {
@@ -1954,6 +2169,7 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
                     label: j.title,
                   }))}
                   icon={Briefcase}
+                  triggerClassName="rounded-2xl max-w-[275px]"
                 />
 
                 <button
@@ -1961,17 +2177,98 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
                   onClick={() =>
                     exportRankingToCsv(selectedJob, departmentCandidates, selectedJob.criteria)
                   }
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-2xl border border-emerald-300 bg-emerald-50 px-4 py-2 text-xs font-extrabold text-emerald-900 hover:bg-emerald-100 transition-all"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-2xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-xs transition-all hover:bg-emerald-500 active:scale-95"
                 >
-                  <FileSpreadsheet className="h-4 w-4 text-emerald-700" />
-                  Xuất Bảng Xếp Hạng (.CSV)
+                  <FileSpreadsheet className="h-4 w-4" />
+                  <span>Xuất Xếp Hạng (.CSV)</span>
                 </button>
               </div>
             </div>
 
-            {/* Filter Toolbar */}
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="flex items-center gap-1.5">
+            {/* Summary Quick-Filter Chips */}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setCalibStatusFilter('ALL');
+                  setCalibPage(1);
+                }}
+                className={cn(
+                  'inline-flex cursor-pointer items-center gap-1.5 rounded-2xl border px-3 py-1.5 text-xs font-bold transition-all',
+                  calibStatusFilter === 'ALL'
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-800 shadow-2xs'
+                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50',
+                )}
+              >
+                <span>Tất cả ứng viên</span>
+                <span className="rounded-lg bg-white/80 px-1.5 py-0.5 font-mono text-[11px] font-extrabold text-slate-700 ring-1 ring-slate-200/70">
+                  {calibrationSummary.total}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setCalibStatusFilter('NEEDS_CALIB');
+                  setCalibPage(1);
+                }}
+                className={cn(
+                  'inline-flex cursor-pointer items-center gap-1.5 rounded-2xl border px-3 py-1.5 text-xs font-bold transition-all',
+                  calibStatusFilter === 'NEEDS_CALIB'
+                    ? 'border-amber-300 bg-amber-100 text-amber-900 shadow-2xs'
+                    : 'border-amber-200/70 bg-amber-50/60 text-amber-800 hover:bg-amber-50',
+                )}
+              >
+                <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
+                <span>Cần hiệu chuẩn (Δ ≥ 2.0)</span>
+                <span className="rounded-lg bg-white px-1.5 py-0.5 font-mono text-[11px] font-extrabold text-amber-800 ring-1 ring-amber-200/70">
+                  {calibrationSummary.needsCalib}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setCalibStatusFilter('KNOCKOUT');
+                  setCalibPage(1);
+                }}
+                className={cn(
+                  'inline-flex cursor-pointer items-center gap-1.5 rounded-2xl border px-3 py-1.5 text-xs font-bold transition-all',
+                  calibStatusFilter === 'KNOCKOUT'
+                    ? 'border-rose-300 bg-rose-100 text-rose-900 shadow-2xs'
+                    : 'border-rose-200/70 bg-rose-50/60 text-rose-700 hover:bg-rose-50',
+                )}
+              >
+                <span>Vi phạm Điểm liệt</span>
+                <span className="rounded-lg bg-white px-1.5 py-0.5 font-mono text-[11px] font-extrabold text-rose-700 ring-1 ring-rose-200/70">
+                  {calibrationSummary.knockout}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setCalibStatusFilter('PENDING');
+                  setCalibPage(1);
+                }}
+                className={cn(
+                  'inline-flex cursor-pointer items-center gap-1.5 rounded-2xl border px-3 py-1.5 text-xs font-bold transition-all',
+                  calibStatusFilter === 'PENDING'
+                    ? 'border-indigo-300 bg-indigo-50 text-indigo-800 shadow-2xs'
+                    : 'border-slate-200 bg-slate-50/70 text-slate-600 hover:bg-slate-100/70',
+                )}
+              >
+                <Lock className="h-3.5 w-3.5 text-slate-400" />
+                <span>Chờ đủ phiếu chấm</span>
+                <span className="rounded-lg bg-white px-1.5 py-0.5 font-mono text-[11px] font-extrabold text-slate-700 ring-1 ring-slate-200/70">
+                  {calibrationSummary.pending}
+                </span>
+              </button>
+            </div>
+
+            {/* Row 2: Dedicated Search Bar (Left) & Multi-Filter (Right) */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
                 <div className="relative">
                   <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                   <input
@@ -1981,8 +2278,14 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
                       setCalibSearch(e.target.value);
                       setCalibPage(1);
                     }}
-                    placeholder="Tìm tên ứng viên, biên bản calibration..."
-                    className="w-56 sm:w-64 rounded-2xl border border-slate-200/90 bg-white py-1.5 pr-8 pl-8 text-xs shadow-2xs transition-all focus:border-amber-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-400/20"
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        setCalibPage(1);
+                      }
+                    }}
+                    placeholder="Tìm tên ứng viên, biên bản hiệu chuẩn..."
+                    className="w-60 sm:w-72 rounded-2xl border border-slate-200/90 bg-white py-2 pr-8 pl-9 text-xs shadow-2xs transition-all focus:border-amber-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-400/20"
                   />
                   {calibSearch && (
                     <button
@@ -1992,6 +2295,7 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
                         setCalibPage(1);
                       }}
                       className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer rounded-full p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                      title="Xóa tìm kiếm"
                     >
                       <X className="h-3 w-3" />
                     </button>
@@ -2000,162 +2304,403 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
                 <button
                   type="button"
                   onClick={() => setCalibPage(1)}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-2xl border border-amber-300/80 bg-amber-500 hover:bg-amber-400 px-3.5 py-1.5 text-xs font-extrabold text-slate-950 shadow-xs transition-all active:scale-95"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-2xl bg-amber-500 px-4 py-2 text-xs font-extrabold text-slate-950 shadow-sm shadow-amber-500/20 transition-all hover:bg-amber-400 active:scale-95"
                 >
                   <Search className="h-3.5 w-3.5" />
                   <span>Tìm kiếm</span>
                 </button>
               </div>
 
-              <ModernSelect<
-                'ALL' | 'NEEDS_CALIB' | 'CALIBRATED' | 'KNOCKOUT' | 'CONSENSUS'
-              >
-                value={calibStatusFilter}
-                onChange={(val) => {
-                  setCalibStatusFilter(val);
-                  setCalibPage(1);
-                }}
-                options={[
-                  { value: 'ALL', label: 'Tất cả trạng thái đồng thuận' },
-                  {
-                    value: 'NEEDS_CALIB',
-                    label: 'Lệch điểm Δ ≥ 2.0 (Chờ ký biên bản)',
-                    badge: 'Urgent',
-                    badgeColor: 'bg-amber-50 text-amber-800',
-                  },
-                  {
-                    value: 'CALIBRATED',
-                    label: 'Đã ký biên bản Calibration',
-                    badge: 'Signed',
-                    badgeColor: 'bg-emerald-50 text-emerald-700',
-                  },
-                  {
-                    value: 'KNOCKOUT',
-                    label: 'Vi phạm Điểm liệt (Knock-out)',
-                    badge: 'Failed',
-                    badgeColor: 'bg-red-50 text-red-700',
-                  },
-                  {
-                    value: 'CONSENSUS',
-                    label: 'Đồng thuận tự nhiên (Δ < 2.0)',
-                    badgeColor: 'bg-sky-50 text-sky-700',
-                  },
-                ]}
-                icon={Filter}
-              />
-
-              {(calibSearch || calibStatusFilter !== 'ALL') && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCalibSearch('');
-                    setCalibStatusFilter('ALL');
+              <div className="flex flex-wrap items-center gap-2">
+                <ModernSelect<
+                  'ALL' | 'NEEDS_CALIB' | 'CALIBRATED' | 'KNOCKOUT' | 'CONSENSUS' | 'PENDING'
+                >
+                  value={calibStatusFilter}
+                  onChange={(val) => {
+                    setCalibStatusFilter(val);
                     setCalibPage(1);
                   }}
-                  className="inline-flex cursor-pointer items-center gap-1 rounded-2xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
-                >
-                  <RotateCcw className="h-3 w-3 text-slate-400" />
-                  Đặt lại lọc
-                </button>
-              )}
+                  options={[
+                    { value: 'ALL', label: 'Tất cả trạng thái đồng thuận' },
+                    {
+                      value: 'NEEDS_CALIB',
+                      label: 'Lệch điểm Δ ≥ 2.0 (Chờ ký)',
+                      badge: 'Cần ký',
+                      badgeColor: 'bg-amber-50 text-amber-800 ring-1 ring-amber-200/60',
+                    },
+                    {
+                      value: 'CALIBRATED',
+                      label: 'Đã ký biên bản hiệu chuẩn',
+                      badge: 'Đã ký',
+                      badgeColor: 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/60',
+                    },
+                    {
+                      value: 'KNOCKOUT',
+                      label: 'Vi phạm Điểm liệt',
+                      badge: 'Liệt',
+                      badgeColor: 'bg-rose-50 text-rose-700 ring-1 ring-rose-200/60',
+                    },
+                    {
+                      value: 'CONSENSUS',
+                      label: 'Đồng thuận tự nhiên (Δ < 2.0)',
+                      badge: 'Đạt',
+                      badgeColor: 'bg-sky-50 text-sky-700 ring-1 ring-sky-200/60',
+                    },
+                    {
+                      value: 'PENDING',
+                      label: 'Đang chấm / Chờ đủ phiếu',
+                      badge: 'Chờ',
+                      badgeColor: 'bg-slate-100 text-slate-600',
+                    },
+                  ]}
+                  icon={Filter}
+                  triggerClassName="rounded-2xl"
+                />
+
+                {(calibSearch || calibStatusFilter !== 'ALL') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCalibSearch('');
+                      setCalibStatusFilter('ALL');
+                      setCalibPage(1);
+                    }}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-2xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-50"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5 text-slate-400" />
+                    Đặt lại
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* Calibration Matrix Table */}
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-bold text-slate-600 uppercase">
-                    <th className="px-3.5 py-3">Hạng</th>
-                    <th className="px-3.5 py-3">Ứng Viên & Vòng</th>
-                    {selectedJob.criteria.map((c) => (
-                      <th key={c.id} className="px-3.5 py-3">
-                        {c.name} ({c.weightPercent}%)
+            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50/90 text-[11px] font-bold text-slate-600">
+                      <th className="w-14 px-3 py-3 text-center uppercase whitespace-nowrap">
+                        Hạng
                       </th>
-                    ))}
-                    <th className="px-3.5 py-3 text-right">Điểm Tổng S</th>
-                    <th className="px-3.5 py-3 text-right">Calibration & Thao Tác</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {paginatedCalibrationCandidates.map(({ cand, metrics }, idx) => {
-                    const rank = (calibPage - 1) * calibPageSize + idx + 1;
-                    return (
-                      <tr key={cand.id} className="hover:bg-slate-50/70">
-                        <td className="px-3.5 py-3 font-mono font-extrabold text-slate-500">
-                          #{rank}
-                        </td>
-                        <td className="px-3.5 py-3">
-                          <button
-                            type="button"
-                            onClick={() => onOpenCandidate360(cand.id)}
-                            className="cursor-pointer font-extrabold text-slate-900 hover:text-emerald-700 hover:underline"
+                      <th className="min-w-[205px] px-3.5 py-3 uppercase">
+                        Ứng viên &amp; Vòng
+                      </th>
+                      {selectedJob.criteria.map((c) => {
+                        const cleanTitle = c.name.replace(/\s*\(Điểm liệt\)\s*/gi, '').trim();
+                        return (
+                          <th
+                            key={c.id}
+                            className="min-w-[148px] max-w-[200px] px-3 py-3 text-center align-top"
+                            title={c.name}
                           >
-                            {cand.fullName}
-                          </button>
-                          <p className="font-mono text-[10px] text-slate-400">{cand.stageCode}</p>
-                        </td>
-                        {selectedJob.criteria.map((c) => {
-                          const pc = metrics.perCriterion.find((p) => p.criterionId === c.id);
-                          if (!metrics.allSubmitted || !pc) {
-                            return (
-                              <td key={c.id} className="px-3.5 py-3 text-slate-400 italic">
-                                🔒 Đang chấm ({metrics.submittedCount}/{metrics.panelSize})
-                              </td>
-                            );
-                          }
-                          return (
-                            <td
-                              key={c.id}
-                              className={cn(
-                                'px-3.5 py-3 font-mono tabular-nums',
-                                pc.knockoutFail
-                                  ? 'bg-red-50 font-bold text-red-700'
-                                  : pc.varianceFlag
-                                    ? 'bg-amber-50 font-bold text-amber-900'
-                                    : 'text-slate-700',
-                              )}
-                            >
-                              TB: {pc.mean.toFixed(2)} (Δ={pc.delta.toFixed(1)})
-                            </td>
-                          );
-                        })}
-                        <td className="px-3.5 py-3 text-right font-mono font-black tabular-nums text-slate-900">
-                          {metrics.overallScore !== null ? metrics.overallScore.toFixed(2) : '—'}
-                        </td>
-                        <td className="px-3.5 py-3 text-right space-x-1.5">
-                          {metrics.isDisqualified ? (
-                            <span className="rounded-lg bg-red-100 px-2.5 py-1 text-[11px] font-bold text-red-700">
-                              Điểm liệt (D05)
-                            </span>
-                          ) : metrics.hasVarianceAlert ? (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setCalibratingCandidate(cand);
-                                setCalibrationNoteInput(cand.calibrationNote || '');
-                              }}
-                              className={cn(
-                                'cursor-pointer rounded-xl px-3 py-1.5 text-xs font-extrabold transition-all',
-                                cand.calibrated
-                                  ? 'border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                                  : 'border border-amber-300/80 bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-2xs',
-                              )}
-                            >
-                              {cand.calibrated
-                                ? '✓ Xem / Sửa Biên Bản'
-                                : '✍️ Ký Biên Bản Calibration'}
-                            </button>
-                          ) : (
-                            <span className="text-[11px] font-semibold text-emerald-700">
-                              Đồng thuận
-                            </span>
-                          )}
+                            <div className="flex flex-col items-center gap-1">
+                              <span className="line-clamp-2 text-[11px] font-bold leading-snug text-slate-800">
+                                {cleanTitle}
+                              </span>
+                              <div className="flex flex-wrap items-center justify-center gap-1">
+                                <span className="rounded-md bg-slate-200/70 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-700">
+                                  {c.weightPercent}%
+                                </span>
+                                {c.isKnockout && (
+                                  <span className="rounded-md bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 ring-1 ring-rose-200/70">
+                                    Điểm liệt
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </th>
+                        );
+                      })}
+                      <th className="w-28 px-3 py-3 text-center whitespace-nowrap">
+                        <span className="block text-[11px] font-bold uppercase text-slate-600">
+                          Tổng điểm
+                        </span>
+                        <span className="block text-[10px] font-medium text-slate-400">
+                          Đạt ≥ {selectedJob.passScoreThreshold.toFixed(1)}
+                        </span>
+                      </th>
+                      <th className="min-w-[215px] px-3.5 py-3 text-right uppercase whitespace-nowrap">
+                        Trạng thái &amp; Thao tác
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {paginatedCalibrationCandidates.length === 0 ? (
+                      <tr>
+                        <td
+                          colSpan={4 + selectedJob.criteria.length}
+                          className="px-6 py-12 text-center"
+                        >
+                          <div className="mx-auto max-w-sm space-y-2">
+                            <p className="text-sm font-bold text-slate-700">
+                              Không có ứng viên phù hợp với bộ lọc hiện tại
+                            </p>
+                            <p className="text-xs text-slate-500">
+                              Hãy thử đổi từ khóa tìm kiếm hoặc đặt lại trạng thái đồng thuận.
+                            </p>
+                            {(calibSearch || calibStatusFilter !== 'ALL') && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCalibSearch('');
+                                  setCalibStatusFilter('ALL');
+                                  setCalibPage(1);
+                                }}
+                                className="mt-2 inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                              >
+                                <RotateCcw className="h-3.5 w-3.5 text-slate-400" />
+                                Đặt lại bộ lọc
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                    ) : (
+                      paginatedCalibrationCandidates.map(({ cand, metrics }, idx) => {
+                        const rank = (calibPage - 1) * calibPageSize + idx + 1;
+                        const initials = cand.fullName
+                          .trim()
+                          .split(/\s+/)
+                          .slice(-2)
+                          .map((part) => part[0]?.toUpperCase() ?? '')
+                          .join('');
+                        const avatarTone =
+                          !metrics.allSubmitted
+                            ? 'border-slate-200 bg-slate-100 text-slate-600'
+                            : metrics.isDisqualified
+                              ? 'border-rose-200 bg-rose-100 text-rose-700'
+                              : metrics.hasVarianceAlert && !cand.calibrated
+                                ? 'border-amber-200 bg-amber-100 text-amber-800'
+                                : 'border-emerald-200 bg-emerald-100 text-emerald-800';
+                        const stageBadgeTone =
+                          cand.stageCode === 'HIRED'
+                            ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/80'
+                            : cand.stageCode === 'OFFER'
+                              ? 'bg-teal-50 text-teal-700 ring-1 ring-teal-200/80'
+                              : cand.stageCode === 'INTERVIEW'
+                                ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200/80'
+                                : cand.stageCode === 'REJECTED'
+                                  ? 'bg-rose-50 text-rose-700 ring-1 ring-rose-200/80'
+                                  : 'bg-slate-100 text-slate-600 ring-1 ring-slate-200/80';
+
+                        return (
+                          <tr key={cand.id} className="transition-colors hover:bg-slate-50/70">
+                            {/* Col 1: Rank */}
+                            <td className="px-3 py-3.5 text-center whitespace-nowrap">
+                              {metrics.overallScore === null ? (
+                                <span
+                                  className="inline-flex h-7 w-7 items-center justify-center rounded-xl bg-slate-100 font-mono text-xs font-bold text-slate-400"
+                                  title="Chưa đủ phiếu chấm để xếp hạng"
+                                >
+                                  —
+                                </span>
+                              ) : (
+                                <span
+                                  className={cn(
+                                    'inline-flex h-7 min-w-7 items-center justify-center rounded-xl px-2 font-mono text-xs font-extrabold',
+                                    rank === 1
+                                      ? 'bg-amber-100 text-amber-900 ring-1 ring-amber-300'
+                                      : rank === 2
+                                        ? 'bg-slate-200/80 text-slate-800 ring-1 ring-slate-300'
+                                        : rank === 3
+                                          ? 'bg-orange-100 text-orange-800 ring-1 ring-orange-200'
+                                          : 'bg-slate-100 text-slate-600',
+                                  )}
+                                >
+                                  #{rank}
+                                </span>
+                              )}
+                            </td>
+
+                            {/* Col 2: Candidate & Stage */}
+                            <td className="px-3.5 py-3.5 min-w-[205px]">
+                              <div className="flex items-center gap-2.5">
+                                <div
+                                  className={cn(
+                                    'flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border text-[11px] font-extrabold',
+                                    avatarTone,
+                                  )}
+                                >
+                                  {initials}
+                                </div>
+                                <div className="min-w-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => onOpenCandidate360(cand.id)}
+                                    className="cursor-pointer whitespace-nowrap text-left font-bold text-slate-900 transition-colors hover:text-emerald-700 hover:underline"
+                                  >
+                                    {cand.fullName}
+                                  </button>
+                                  <div className="mt-0.5 flex items-center gap-1.5">
+                                    <span
+                                      className={cn(
+                                        'inline-flex items-center rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold',
+                                        stageBadgeTone,
+                                      )}
+                                    >
+                                      {cand.stageCode}
+                                    </span>
+                                    {cand.calibrated && (
+                                      <span
+                                        className="inline-flex items-center gap-0.5 rounded-md bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700"
+                                        title={cand.calibrationNote ?? undefined}
+                                      >
+                                        <Check className="h-2.5 w-2.5" />
+                                        Biên bản
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+                            </td>
+
+                            {/* Col 3..N: Criteria Scores */}
+                            {selectedJob.criteria.map((c) => {
+                              const pc = metrics.perCriterion.find((p) => p.criterionId === c.id);
+                              if (!metrics.allSubmitted || !pc) {
+                                return (
+                                  <td key={c.id} className="px-3 py-3.5 text-center whitespace-nowrap">
+                                    <span className="inline-flex items-center gap-1 rounded-lg bg-slate-100/90 px-2.5 py-1 text-[11px] font-medium text-slate-500">
+                                      <Lock className="h-3 w-3 text-amber-500" />
+                                      {metrics.submittedCount}/{metrics.panelSize} phiếu
+                                    </span>
+                                  </td>
+                                );
+                              }
+                              return (
+                                <td
+                                  key={c.id}
+                                  className={cn(
+                                    'px-3 py-3.5 text-center whitespace-nowrap',
+                                    pc.knockoutFail
+                                      ? 'bg-rose-50/70'
+                                      : pc.varianceFlag
+                                        ? 'bg-amber-50/70'
+                                        : '',
+                                  )}
+                                >
+                                  <div className="inline-flex items-center justify-center gap-1.5">
+                                    <span
+                                      className={cn(
+                                        'font-mono text-sm font-black tabular-nums',
+                                        pc.knockoutFail
+                                          ? 'text-rose-700'
+                                          : pc.varianceFlag
+                                            ? 'text-amber-900'
+                                            : 'text-slate-900',
+                                      )}
+                                    >
+                                      {pc.mean.toFixed(2)}
+                                    </span>
+                                    <span
+                                      className={cn(
+                                        'rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold',
+                                        pc.knockoutFail
+                                          ? 'bg-rose-100 text-rose-700'
+                                          : pc.varianceFlag
+                                            ? 'bg-amber-200/80 text-amber-950'
+                                            : 'bg-slate-100 text-slate-500',
+                                      )}
+                                    >
+                                      Δ {pc.delta.toFixed(1)}
+                                    </span>
+                                  </div>
+                                </td>
+                              );
+                            })}
+
+                            {/* Col N+1: Overall Score */}
+                            <td className="px-3 py-3.5 text-center whitespace-nowrap">
+                              {metrics.overallScore !== null ? (
+                                <span
+                                  className={cn(
+                                    'inline-flex items-center justify-center rounded-xl px-2.5 py-1 font-mono text-sm font-black tabular-nums',
+                                    metrics.isDisqualified
+                                      ? 'bg-rose-50 text-rose-700 ring-1 ring-rose-200/80'
+                                      : metrics.overallScore >= selectedJob.passScoreThreshold
+                                        ? 'bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200/80'
+                                        : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200/80',
+                                  )}
+                                >
+                                  {metrics.overallScore.toFixed(2)}
+                                </span>
+                              ) : (
+                                <span className="font-mono text-sm font-bold text-slate-300">—</span>
+                              )}
+                            </td>
+
+                            {/* Col N+2: Status Badge & Actions */}
+                            <td className="px-3.5 py-3.5 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center justify-end gap-2 whitespace-nowrap">
+                                {!metrics.allSubmitted ? (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-600 ring-1 ring-slate-200/80 whitespace-nowrap">
+                                    Chờ hội đồng
+                                  </span>
+                                ) : metrics.isDisqualified ? (
+                                  <span className="inline-flex items-center rounded-full bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-700 ring-1 ring-rose-200 whitespace-nowrap">
+                                    Điểm liệt
+                                  </span>
+                                ) : metrics.hasVarianceAlert ? (
+                                  <span
+                                    className={cn(
+                                      'inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-bold whitespace-nowrap',
+                                      cand.calibrated
+                                        ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
+                                        : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200',
+                                    )}
+                                    title={cand.calibrationNote || 'Cần họp hiệu chuẩn biên bản'}
+                                  >
+                                    {cand.calibrated ? 'Đã hiệu chuẩn' : 'Lệch điểm'}
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-700 ring-1 ring-emerald-200 whitespace-nowrap">
+                                    Đồng thuận
+                                  </span>
+                                )}
+                                <RowSettingsMenu
+                                  compact
+                                  accent="emerald"
+                                  label="Cài đặt"
+                                  ariaLabel={`Thao tác hiệu chuẩn ${cand.fullName}`}
+                                  items={[
+                                    {
+                                      key: '360',
+                                      label: 'Xem Hồ sơ 360°',
+                                      description: 'Kiểm tra chi tiết phiếu chấm hội đồng',
+                                      icon: Eye,
+                                      tone: 'indigo',
+                                      onClick: () => onOpenCandidate360(cand.id),
+                                    },
+                                    ...(!metrics.isDisqualified && metrics.hasVarianceAlert
+                                      ? ([
+                                        {
+                                          key: 'calibrate',
+                                          label: cand.calibrated
+                                            ? 'Xem / Sửa Biên bản Hiệu chuẩn'
+                                            : 'Ký Biên bản Hiệu chuẩn',
+                                          description: 'Thống nhất kết quả hội đồng phỏng vấn',
+                                          icon: Scale,
+                                          tone: 'amber',
+                                          dividerBefore: true,
+                                          onClick: () => {
+                                            setCalibratingCandidate(cand);
+                                            setCalibrationNoteInput(cand.calibrationNote || '');
+                                          },
+                                        },
+                                      ] satisfies RowActionItem[])
+                                      : []),
+                                  ]}
+                                />
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
 
             {filteredCalibrationCandidates.length > 0 && (
@@ -2172,18 +2717,18 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
               />
             )}
           </div>
-        </div>
+        </MotionSection>
       )}
 
       {/* =========================================================================
           SECTION 5: HM-STUDIO (EVALUATION STUDIO WHEN HM IS ON INTERVIEW PANEL)
          ========================================================================= */}
       {activeSection === 'hm-studio' && (
-        <div className="space-y-4">
+        <MotionSection key="hm-studio" className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-slate-200/90 bg-white px-5 py-3.5 shadow-xs">
             <div className="flex flex-wrap items-center gap-3">
               <span className="text-xs font-extrabold text-slate-700 flex items-center gap-1.5">
-                <Briefcase className="h-4 w-4 text-emerald-600" />
+                <Briefcase className="h-4 w-4 text-emerald-600" aria-hidden="true" />
                 Vị trí Job thuộc bộ phận {hmDepartment}:
               </span>
               <ModernSelect<number>
@@ -2206,9 +2751,9 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
             <button
               type="button"
               onClick={() => handleOpenBaremModal(selectedJob)}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-amber-300/80 bg-amber-500 hover:bg-amber-400 px-3.5 py-1.5 text-xs font-extrabold text-slate-950 shadow-2xs"
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-3.5 py-2 text-xs font-extrabold text-white shadow-xs transition-all active:scale-95"
             >
-              <Sliders className="h-3.5 w-3.5" />
+              <Sliders className="h-3.5 w-3.5" aria-hidden="true" />
               Kiểm Tra Barem Trọng Số (∑w=100%)
             </button>
           </div>
@@ -2226,7 +2771,23 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
             onUpdateSheetMeta={onUpdateSheetMeta}
             onSubmitSheet={onSubmitSheet}
           />
-        </div>
+        </MotionSection>
+      )}
+
+      {/* =========================================================================
+          SECTION 6: HM-LOGS (SCOPED DEPARTMENT ACTIVITY LOG ARCHIVE)
+         ========================================================================= */}
+      {activeSection === 'hm-logs' && (
+        <MotionSection key="hm-logs">
+          <ActivityLogArchive
+            scope="HIRING_MANAGER"
+            department={hmDepartment}
+            currentUser={currentUser}
+            store={store}
+            onOpenCandidate360={onOpenCandidate360}
+            appendAudit={appendAudit}
+          />
+        </MotionSection>
       )}
 
       {/* =========================================================================
@@ -2235,8 +2796,8 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
       <AnimatedSpringDialog
         open={Boolean(approveModalCand)}
         onOpenChange={(open) => !open && setApproveModalCand(null)}
-        title={`Phê Duyệt Đề Nghị Nhận Việc (Offer Sign-off) — ${approveModalCand?.fullName ?? ''}`}
-        subtitle="Chốt chặn quyền hạn độc quyền của Hiring Manager theo quy định D11 / S3.19"
+        title={`Phê Duyệt Đề Nghị Nhận Việc — ${approveModalCand?.fullName ?? ''}`}
+        subtitle="Chữ ký xác nhận của Trưởng bộ phận trước khi gửi thư mời chính thức"
       >
         {approveModalCand &&
           (() => {
@@ -2253,7 +2814,7 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
                     </div>
                     <div className="text-right">
                       <span className="text-[11px] text-slate-500">Điểm phỏng vấn trung bình:</span>
-                      <p className="font-mono text-base font-black text-emerald-700">
+                      <p className="font-mono text-base font-black text-emerald-700 tabular-nums">
                         S = {m.overallScore?.toFixed(2) ?? '—'} / 5.0 (Chuẩn ≥{' '}
                         {cJob.passScoreThreshold.toFixed(1)})
                       </p>
@@ -2266,7 +2827,7 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
                     <span className="text-[11px] text-slate-500 block">
                       Mức lương HR đề xuất (Gross):
                     </span>
-                    <span className="font-mono text-base font-black text-emerald-700">
+                    <span className="font-mono text-base font-black text-emerald-700 tabular-nums">
                       {approveModalCand.offerSalary}
                     </span>
                   </div>
@@ -2274,7 +2835,7 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
                     <span className="text-[11px] text-slate-500 block">
                       Khung ngân sách định biên:
                     </span>
-                    <span className="font-mono text-sm font-bold text-slate-800">
+                    <span className="font-mono text-sm font-bold text-slate-800 tabular-nums">
                       {cJob.salaryRange}
                     </span>
                   </div>
@@ -2291,11 +2852,21 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
                   <button
                     type="button"
                     onClick={() => handleConfirmApproveOffer(approveModalCand)}
-                    className="cursor-pointer rounded-2xl border border-amber-300/80 bg-amber-500 hover:bg-amber-400 px-5 py-2 font-extrabold text-slate-950 shadow-xs"
+                    className={cn(
+                      'inline-flex cursor-pointer items-center gap-1.5 rounded-2xl px-5 py-2 font-extrabold shadow-xs transition-all active:scale-95',
+                      approveModalCand.offerApprovedByHm
+                        ? 'border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                        : 'bg-emerald-600 hover:bg-emerald-500 text-white',
+                    )}
                   >
-                    {approveModalCand.offerApprovedByHm
-                      ? 'Thu Hồi Phê Duyệt Offer'
-                      : '✓ Ký Phê Duyệt Chính Thức (Mở Khóa HIRED)'}
+                    {approveModalCand.offerApprovedByHm ? (
+                      'Thu Hồi Phê Duyệt Offer'
+                    ) : (
+                      <>
+                        <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                        <span>Ký Phê Duyệt Chính Thức (Mở Khóa HIRED)</span>
+                      </>
+                    )}
                   </button>
                 </div>
               </div>
@@ -2323,7 +2894,7 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
                 value={rejectOfferReason}
                 onChange={(e) => setRejectOfferReason(e.target.value)}
                 placeholder="VD: Mức lương đề xuất vượt khung ngân sách Q4 của phòng, đề nghị HR đàm phán lại ở mức 42.000.000 VNĐ..."
-                className="mt-1.5 w-full rounded-2xl border border-slate-200 p-3 text-xs focus:border-amber-400 focus:outline-none"
+                className="mt-1.5 w-full rounded-2xl border border-slate-200 p-3 text-xs transition-all focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
               />
             </div>
 
@@ -2354,7 +2925,7 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
         open={isCreateReqOpen}
         onOpenChange={setIsCreateReqOpen}
         title={`Tạo Yêu Cầu Định Biên Nhân Sự Mới — Phòng ${hmDepartment}`}
-        subtitle="Khởi tạo phiếu Requisition gửi bộ phận HR phê duyệt và mở chiến dịch Job 1–1 (D14)"
+        subtitle="Khởi tạo phiếu đề xuất tuyển dụng gửi bộ phận Nhân sự phê duyệt và mở vị trí tuyển dụng"
       >
         <form onSubmit={handleSubmitRequisition} className="space-y-4 text-xs">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -2368,7 +2939,7 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
                 value={newReqTitle}
                 onChange={(e) => setNewReqTitle(e.target.value)}
                 placeholder="VD: Senior Backend Engineer (NestJS / Microservices)..."
-                className="mt-1 w-full rounded-2xl border border-slate-200 px-3.5 py-2 focus:border-amber-400 focus:outline-none"
+                className="mt-1 w-full rounded-2xl border border-slate-200 px-3.5 py-2 transition-all focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
               />
             </div>
             <div>
@@ -2382,7 +2953,7 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
                 required
                 value={newReqHeadcount}
                 onChange={(e) => setNewReqHeadcount(Number(e.target.value))}
-                className="mt-1 w-full rounded-2xl border border-slate-200 px-3.5 py-2 font-mono font-bold focus:border-amber-400 focus:outline-none"
+                className="mt-1 w-full rounded-2xl border border-slate-200 px-3.5 py-2 font-mono font-bold tabular-nums transition-all focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
               />
             </div>
           </div>
@@ -2393,7 +2964,7 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
               type="text"
               value={newReqSalary}
               onChange={(e) => setNewReqSalary(e.target.value)}
-              className="mt-1 w-full rounded-2xl border border-slate-200 px-3.5 py-2 font-mono focus:border-amber-400 focus:outline-none"
+              className="mt-1 w-full rounded-2xl border border-slate-200 px-3.5 py-2 font-mono transition-all focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
             />
           </div>
 
@@ -2406,7 +2977,7 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
               value={newReqJustification}
               onChange={(e) => setNewReqJustification(e.target.value)}
               placeholder="VD: Bổ sung nhân sự cốt lõi cho dự án chuyển đổi số Quý tới..."
-              className="mt-1 w-full rounded-2xl border border-slate-200 p-3 focus:border-amber-400 focus:outline-none"
+              className="mt-1 w-full rounded-2xl border border-slate-200 p-3 transition-all focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
             />
           </div>
 
@@ -2420,7 +2991,7 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
             </button>
             <button
               type="submit"
-              className="cursor-pointer rounded-2xl border border-amber-300/80 bg-amber-500 hover:bg-amber-400 px-5 py-2 font-extrabold text-slate-950 shadow-xs"
+              className="cursor-pointer rounded-2xl bg-emerald-600 hover:bg-emerald-500 px-5 py-2 font-extrabold text-white shadow-xs transition-all active:scale-95"
             >
               Gửi Phiếu Định Biên Cho HR
             </button>
@@ -2435,7 +3006,7 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
         open={Boolean(editingBaremJob)}
         onOpenChange={(open) => !open && setEditingBaremJob(null)}
         title={`Thiết Kế Barem Trọng Số (∑w = 100%) — ${editingBaremJob?.title ?? ''}`}
-        subtitle="Quy tắc bất biến D04 (S2.8): Tổng trọng số các tiêu chí phải bằng đúng 100% và tự động khóa khi đã có ứng viên nộp đơn (S2.7)"
+        subtitle="Tổng trọng số các tiêu chí phải bằng đúng 100% và tự động khóa bảo vệ khi đã có ứng viên nộp hồ sơ"
       >
         {editingBaremJob &&
           (() => {
@@ -2456,13 +3027,21 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
                   )}
                 >
                   <div>
-                    <span className="font-bold block">
+                    <span className="font-bold block tabular-nums">
                       Tổng trọng số hiện tại: {sumWeights}% / 100%
                     </span>
-                    <span className="text-[11px]">
-                      {appCount > 0
-                        ? `🔒 Chiến dịch đã có ${appCount} ứng viên (Bị khóa bảo vệ theo S2.7)`
-                        : '🔓 Cho phép điều chỉnh tiêu chí trước khi nhận hồ sơ'}
+                    <span className="inline-flex items-center gap-1.5 text-[11px]">
+                      {appCount > 0 ? (
+                        <>
+                          <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span>Vị trí đã có {appCount} ứng viên (Barem đã được khóa để đảm bảo công bằng)</span>
+                        </>
+                      ) : (
+                        <>
+                          <Unlock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span>Cho phép điều chỉnh tiêu chí trước khi nhận hồ sơ</span>
+                        </>
+                      )}
                     </span>
                   </div>
                   <div className="flex items-center gap-2">
@@ -2474,7 +3053,7 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
                       max={5.0}
                       value={draftThreshold}
                       onChange={(e) => setDraftThreshold(Number(e.target.value))}
-                      className="w-16 rounded-xl border border-slate-200 bg-white px-2 py-1 text-center font-mono font-bold"
+                      className="w-16 rounded-xl border border-slate-200 bg-white px-2 py-1 text-center font-mono font-bold tabular-nums transition-all focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
                     />
                   </div>
                 </div>
@@ -2495,7 +3074,7 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
                             ),
                           )
                         }
-                        className="flex-1 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-bold"
+                        className="flex-1 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-bold transition-all focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
                       />
                       <div className="flex items-center gap-1">
                         <input
@@ -2512,7 +3091,7 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
                               ),
                             )
                           }
-                          className="w-16 rounded-xl border border-slate-200 px-2 py-1.5 text-center font-mono font-bold"
+                          className="w-16 rounded-xl border border-slate-200 px-2 py-1.5 text-center font-mono font-bold tabular-nums transition-all focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
                         />
                         <span className="font-mono font-bold text-slate-500">%</span>
                       </div>
@@ -2545,7 +3124,7 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
                   <button
                     type="button"
                     onClick={handleSaveBaremModal}
-                    className="cursor-pointer rounded-2xl border border-amber-300/80 bg-amber-500 hover:bg-amber-400 px-5 py-2 font-extrabold text-slate-950 shadow-xs"
+                    className="cursor-pointer rounded-2xl bg-emerald-600 hover:bg-emerald-500 px-5 py-2 font-extrabold text-white shadow-xs transition-all active:scale-95"
                   >
                     Lưu Barem Trọng Số (∑w=100%)
                   </button>
@@ -2561,14 +3140,14 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
       <AnimatedSpringDialog
         open={Boolean(calibratingCandidate)}
         onOpenChange={(open) => !open && setCalibratingCandidate(null)}
-        title={`Biên Bản Họp Hiệu Chỉnh Điểm Lệch Calibration — ${calibratingCandidate?.fullName ?? ''}`}
-        subtitle="Giải quyết độ lệch điểm Δ_i ≥ 2.0 giữa các giám khảo để mở khóa tiến trình sang vòng Offer (D05 / S4.18)"
+        title={`Biên Bản Họp Hiệu Chuẩn Điểm Hội Đồng — ${calibratingCandidate?.fullName ?? ''}`}
+        subtitle="Giải trình độ lệch điểm Δᵢ ≥ 2.0 giữa các giám khảo để tiếp tục quy trình sang vòng Đề nghị (Offer)"
       >
         {calibratingCandidate && (
           <div className="space-y-4 text-xs">
             <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-3.5 text-amber-950">
               <p className="font-bold">
-                Ứng viên có độ lệch điểm giữa các giám khảo $\Delta_i = \max - \min \ge 2.0$:
+                Ứng viên có độ lệch điểm giữa các giám khảo Δᵢ = max − min ≥ 2.0:
               </p>
               <p className="mt-1 text-[11px] leading-relaxed">
                 Vui lòng ghi rõ kết luận thống nhất của cuộc họp hội đồng (tối thiểu 10 ký tự) để
@@ -2578,16 +3157,16 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
 
             <div>
               <label className="block font-bold text-slate-700">
-                Nội dung kết luận cuộc họp Calibration <span className="text-red-500">*</span>
+                Nội dung kết luận cuộc họp hiệu chuẩn <span className="text-red-500">*</span>
               </label>
               <textarea
                 rows={4}
                 value={calibrationNoteInput}
                 onChange={(e) => setCalibrationNoteInput(e.target.value)}
                 placeholder="VD: Hội đồng đã họp rà soát lại tiêu chí System Design, thống nhất ứng viên đáp ứng tốt kiến trúc phân tán và đồng thuận đề xuất tuyển dụng..."
-                className="mt-1.5 w-full rounded-2xl border border-slate-200 p-3 text-xs focus:border-amber-400 focus:outline-none"
+                className="mt-1.5 w-full rounded-2xl border border-slate-200 p-3 text-xs transition-all focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
               />
-              <span className="mt-1 block font-mono text-[10px] text-slate-400">
+              <span className="mt-1 block font-mono text-[10px] text-slate-400 tabular-nums">
                 Độ dài hiện tại: {calibrationNoteInput.trim().length} / 10 ký tự tối thiểu
               </span>
             </div>
@@ -2603,9 +3182,10 @@ export const HiringManagerPortalView: React.FC<HiringManagerPortalViewProps> = (
               <button
                 type="button"
                 onClick={handleSaveCalibrationNote}
-                className="cursor-pointer rounded-2xl border border-amber-300/80 bg-amber-500 hover:bg-amber-400 px-5 py-2 font-extrabold text-slate-950 shadow-xs"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 px-5 py-2 font-extrabold text-white shadow-xs transition-all active:scale-95"
               >
-                ✓ Ký & Lưu Biên Bản Calibration
+                <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                <span>Ký &amp; Lưu Biên Bản Hiệu Chuẩn</span>
               </button>
             </div>
           </div>

@@ -38,17 +38,24 @@
 - **S3.21** — *Given* định biên 2, đã tuyển 1, còn 3 đơn đang xử lý khác, *When* HR chốt thêm 1 người, *Then* trong cùng một giao dịch: đã tuyển 2/2, Job và yêu cầu tuyển dụng Đã đóng, 3 đơn còn lại chuyển Bị loại với lý do "Vị trí đã tuyển đủ".
 - **S3.22** — *Given* định biên còn đúng 1 chỗ, *When* 2 HR **đồng thời** chốt 2 ứng viên khác nhau, *Then* chỉ 1 thành công, người còn lại bị từ chối "Đã tuyển đủ định biên"; số đã tuyển không bao giờ vượt định biên.
 
+### US7 (P1) — Thẩm định & Sàng lọc CV có cấu trúc (CV Screening / Candidate 360°)
+- **S3.23 (Chấm điểm & đánh giá CV đầu vào):** *Given* đơn ứng tuyển có CV `.pdf` hợp lệ ở vòng `APPLIED` hoặc `SCREENING`, *When* HR (hoặc ADMIN) mở Hồ sơ 360° xem CV PDF, đối chiếu yêu cầu công việc (`requirements`) và lưu phiếu thẩm định (`decision`: `QUALIFIED` | `HOLD` | `REJECT`, `fitScore` `1.0–5.0` bước `0.5`, `matchedSkills`, `missingSkills`, `note`), *Then* kết quả `cvReview` được lưu bền vững, hiển thị badge trạng thái ngay trên thẻ Kanban/bảng danh sách và ghi nhận vết trong `application_logs`.
+- **S3.24 (Phân tích tự động & Guard tệp CV):** *Given* đơn bị thiếu tên file/định dạng không phải `.pdf`, *When* kiểm tra sàng lọc CV hoặc chuyển sang `SCREENING` / `INTERVIEW`, *Then* bị chặn (`GUARD_RESUME_MISSING`) với thông báo nêu rõ thiếu CV PDF hợp lệ. Hệ thống tự trích xuất năm kinh nghiệm & tỷ lệ khớp từ khóa JD (`autoFitPercent`) làm gợi ý hỗ trợ (HR luôn là người ra quyết định cuối).
+- **S3.25 (Quyết định từ chối ngay khi sàng lọc CV):** *Given* HR chọn quyết định `REJECT` trên phiếu thẩm định CV (nhập lý do $\ge 5$ ký tự) hoặc ghi nhận `fitScore` ngoài `[1.0, 5.0]` / sai bước `0.5`, *Then* điểm sai bị từ chối (`EVAL_INVALID_SCORE`); khi `REJECT` kèm lý do hợp lệ có thể chuyển thẳng đơn sang `REJECTED` theo luật `D08`.
+
 ## Functional Requirements
 - **FR-301** Chuẩn hoá & quét trùng theo D09 (ưu tiên khớp email trước, sau đó SĐT).
 - **FR-302** Mọi chuyển vòng đi qua một điểm duy nhất và chạy trong 1 giao dịch; thất bại ⇒ không có thay đổi nào được lưu.
 - **FR-303** Luật kéo-thả theo D08; guard theo bảng dưới.
 - **FR-304** Email gửi sau khi giao dịch thành công; lỗi email không làm hỏng chuyển vòng (D16).
-- **FR-305** Kanban hiển thị mỗi thẻ: tên, nhãn "Ứng viên cũ", điểm tổng (nếu có), cờ lệch điểm, cờ điểm liệt, trạng thái duyệt Offer.
+- **FR-305** Kanban hiển thị mỗi thẻ: tên, nhãn "Ứng viên cũ", trạng thái sàng lọc CV (`cvReview`), điểm tổng (nếu có), cờ lệch điểm, cờ điểm liệt, trạng thái duyệt Offer.
+- **FR-306** Đánh giá CV có cấu trúc (`D19`): thang `fitScore` `1.0–5.0` bước `0.5`, lưu lịch sử người/thời điểm thẩm định và đồng bộ giữa `Candidate360Dialog` với Backend API.
 
 | Vào vòng | Điều kiện (tất cả phải đúng) |
 |:--|:--|
-| SCREENING / TEST | là vòng kế tiếp |
-| INTERVIEW | là vòng kế tiếp · có 1 lịch phỏng vấn `SCHEDULED` với ≥ 1 người phỏng vấn |
+| SCREENING | là vòng kế tiếp · có CV `.pdf` hợp lệ (`GUARD_RESUME_MISSING`) |
+| TEST | là vòng kế tiếp |
+| INTERVIEW | là vòng kế tiếp · có CV `.pdf` hợp lệ · có 1 lịch phỏng vấn `SCHEDULED` với ≥ 1 người phỏng vấn |
 | OFFER | là vòng kế tiếp · 100% hội đồng đã nộp phiếu · không điểm liệt · cảnh báo lệch (nếu có) đã có biên bản calibration · điểm tổng ≥ ngưỡng |
 | HIRED | là vòng kế tiếp · Offer đã được duyệt · tăng số đã tuyển nguyên tử còn chỗ (D12) · tự đóng Job nếu đủ (D13) |
 | REJECTED | đơn chưa ở trạng thái cuối · có lý do |

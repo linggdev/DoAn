@@ -4,6 +4,7 @@
 
 @layer base {
   :root {
+    --header-height: 4.5rem;
     --color-primary: #2563eb;
     --color-on-primary: #ffffff;
     --color-secondary: #3b82f6;
@@ -19,15 +20,43 @@
     --color-warning: #d97706;
   }
 
+  html {
+    scroll-padding-top: var(--header-height);
+  }
+
   body {
     font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
     background-color: var(--color-background);
     color: var(--color-foreground);
   }
 
+  :focus-visible {
+    outline: 2px solid rgb(79 70 229 / 0.5);
+    outline-offset: 2px;
+  }
+
   .font-mono,
   .tabular-nums {
     font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
     font-variant-numeric: tabular-nums;
+  }
+}
+
+.bg-architectural-grid {
+  background-image: radial-gradient(circle at 1px 1px, rgb(255 255 255 / 0.35) 1px, transparent 0);
+  background-size: 20px 20px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }

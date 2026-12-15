@@ -1,6 +1,7 @@
 import {
   Briefcase,
   CheckCircle2,
+  Clock,
   Lock,
   Plus,
   Rocket,
@@ -13,6 +14,8 @@ import {
 import React, { useMemo, useState } from 'react';
 import { AnimatedSpringDialog } from '@/components/animate-ui/guard-dialog';
 import { ModernSelect } from '@/components/animate-ui/modern-select';
+import { MotionSection } from '@/components/animate-ui/motion-primitives';
+import { RowActionItem, RowSettingsMenu } from '@/components/animate-ui/row-settings-menu';
 import { TablePagination } from '@/components/animate-ui/table-pagination';
 import {
   AccountUser,
@@ -101,17 +104,17 @@ export const JobSetupView: React.FC<JobSetupViewProps> = ({
   const canEditJobConfig = canEditJob && !isJobLocked;
 
   return (
-    <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+    <MotionSection className="grid grid-cols-1 gap-5 lg:grid-cols-12">
       {/* LEFT: REQUISITIONS & CREATE JOB */}
       <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-5">
         <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3">
           <div>
             <h2 className="text-base font-extrabold text-slate-900">
-              1. Yêu Cầu Định Biên Tuyển Dụng (Job Requisitions — S2.1–S2.5)
+              1. Yêu Cầu Định Biên Tuyển Dụng
             </h2>
             <p className="text-xs text-slate-500">
-              Hiring Manager xin định biên (`headcount`), HR duyệt (`APPROVED`) và khởi tạo chiến dịch
-              Job (liên kết 1–1 theo D14).
+              Trưởng bộ phận đề xuất số lượng định biên, bộ phận Nhân sự xét duyệt và khởi tạo vị trí
+              tuyển dụng tương ứng cho từng yêu cầu.
             </p>
           </div>
 
@@ -217,13 +220,16 @@ export const JobSetupView: React.FC<JobSetupViewProps> = ({
         <div className="space-y-3">
           {paginatedRequisitions.map((r) => {
             const linkedJob = jobs.find((j) => j.requisitionId === r.id);
+            const filled = linkedJob ? linkedJob.filledCount : r.filledCount;
+            const headcount = linkedJob ? linkedJob.headcount : r.headcount;
+            const pct = headcount > 0 ? Math.min(100, Math.round((filled / headcount) * 100)) : 0;
             return (
               <div
                 key={r.id}
-                className="rounded-xl border border-slate-200 p-4 transition-colors hover:bg-slate-50/70"
+                className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs transition-all hover:border-blue-200 hover:bg-blue-50/15"
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div>
+                  <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
                       <span
                         className={cn(
@@ -241,64 +247,118 @@ export const JobSetupView: React.FC<JobSetupViewProps> = ({
                       </span>
                       <span className="font-mono text-[10px] text-slate-400">#{r.id}</span>
                     </div>
-                    <h3 className="mt-1 text-xs font-bold text-slate-900">{r.title}</h3>
-                    <p className="text-[11px] text-slate-500">
+                    <h3 className="mt-1 truncate text-xs font-bold text-slate-900" title={r.title}>
+                      {r.title}
+                    </h3>
+                    <p className="truncate text-[11px] text-slate-500">
                       Phòng {r.department} · Người yêu cầu: {r.requestedBy} · {r.salaryRange}
                     </p>
                   </div>
 
-                  <span className="rounded-lg bg-blue-50 px-2.5 py-1 font-mono text-xs font-extrabold text-blue-700 tabular-nums">
-                    {linkedJob ? linkedJob.filledCount : r.filledCount}/
-                    {linkedJob ? linkedJob.headcount : r.headcount}
+                  <span className="shrink-0 rounded-lg bg-blue-50 px-2.5 py-1 font-mono text-xs font-extrabold text-blue-700 tabular-nums">
+                    {filled}/{headcount}
                   </span>
                 </div>
 
-                {canEditJob && r.status === 'PENDING' && (
-                  <div className="mt-3 flex gap-2 border-t border-slate-100 pt-2.5">
-                    <button
-                      type="button"
-                      onClick={() => onDecideRequisition(r.id, 'APPROVED')}
-                      className="cursor-pointer rounded-lg bg-blue-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-blue-700"
+                {/* Thanh tiến độ định biên đồng nhất */}
+                <div className="mt-2.5 space-y-1">
+                  <div className="flex items-center justify-between text-[10px]">
+                    <span className="font-semibold text-slate-500">Tiến độ lấp đầy định biên</span>
+                    <span
+                      className={cn(
+                        'font-mono font-extrabold tabular-nums',
+                        pct >= 100 ? 'text-blue-600' : 'text-emerald-600',
+                      )}
                     >
-                      ✓ HR Duyệt Định Biên (S2.2)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDecideRequisition(r.id, 'REJECTED')}
-                      className="cursor-pointer rounded-lg border border-red-200 px-3 py-1.5 text-[11px] font-bold text-red-600 hover:bg-red-50"
-                    >
-                      Từ chối
-                    </button>
-                  </div>
-                )}
-
-                {canEditJob && r.status === 'APPROVED' && !linkedJob && (
-                  <div className="mt-3 border-t border-slate-100 pt-2.5">
-                    <button
-                      type="button"
-                      onClick={() => onCreateJobFromReq(r)}
-                      className="inline-flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-amber-500 py-2 text-xs font-extrabold text-slate-950 shadow-sm shadow-amber-500/20 hover:bg-amber-400 transition-all active:scale-95"
-                    >
-                      <Briefcase className="h-3.5 w-3.5" />
-                      + Khởi Tạo Chiến Dịch Job Từ Yêu Cầu Này (S2.4)
-                    </button>
-                  </div>
-                )}
-
-                {linkedJob && (
-                  <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2.5 text-[11px]">
-                    <span className="font-semibold text-emerald-700">
-                      ✓ Đã liên kết Job #{linkedJob.id} ({linkedJob.status})
+                      {pct}%
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => onSelectJob(linkedJob.id)}
-                      className="cursor-pointer font-bold text-blue-600 hover:underline"
-                    >
-                      Cấu hình Job này →
-                    </button>
                   </div>
-                )}
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                    <div
+                      className={cn(
+                        'h-full rounded-full transition-all duration-300',
+                        pct >= 100 ? 'bg-blue-500' : 'bg-emerald-500',
+                      )}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                </div>
+
+                {((canEditJob && (r.status === 'PENDING' || (r.status === 'APPROVED' && !linkedJob))) ||
+                  Boolean(linkedJob)) && (
+                    <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-[11px]">
+                      {linkedJob ? (
+                        <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" aria-hidden="true" />
+                          Đã liên kết Job #{linkedJob.id} ({linkedJob.status})
+                        </span>
+                      ) : r.status === 'PENDING' ? (
+                        <span className="inline-flex items-center gap-1 font-semibold text-amber-700">
+                          <Clock className="h-3.5 w-3.5 shrink-0 text-amber-600" aria-hidden="true" />
+                          Chờ duyệt định biên
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 font-semibold text-blue-700">
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-blue-600" aria-hidden="true" />
+                          Sẵn sàng mở vị trí tuyển dụng
+                        </span>
+                      )}
+
+                      <RowSettingsMenu
+                        compact
+                        accent="blue"
+                        label="Cài đặt"
+                        ariaLabel={`Thao tác phiếu định biên ${r.title}`}
+                        items={[
+                          ...(canEditJob && r.status === 'PENDING'
+                            ? ([
+                              {
+                                key: 'approve',
+                                label: 'Duyệt định biên',
+                                description: 'Phê duyệt yêu cầu để sẵn sàng mở vị trí tuyển dụng',
+                                icon: CheckCircle2,
+                                tone: 'emerald',
+                                onClick: () => onDecideRequisition(r.id, 'APPROVED'),
+                              },
+                              {
+                                key: 'reject',
+                                label: 'Từ chối định biên',
+                                description: 'Đóng phiếu yêu cầu tuyển dụng này',
+                                icon: X,
+                                tone: 'danger',
+                                dividerBefore: true,
+                                onClick: () => onDecideRequisition(r.id, 'REJECTED'),
+                              },
+                            ] satisfies RowActionItem[])
+                            : []),
+                          ...(canEditJob && r.status === 'APPROVED' && !linkedJob
+                            ? ([
+                              {
+                                key: 'create-job',
+                                label: 'Khởi tạo vị trí tuyển dụng',
+                                description: 'Mở chiến dịch tuyển dụng tương ứng từ yêu cầu này',
+                                icon: Briefcase,
+                                tone: 'amber',
+                                onClick: () => onCreateJobFromReq(r),
+                              },
+                            ] satisfies RowActionItem[])
+                            : []),
+                          ...(linkedJob
+                            ? ([
+                              {
+                                key: 'select-job',
+                                label: `Cấu hình Job #${linkedJob.id}`,
+                                description: 'Chỉnh Barem trọng số, quy trình vòng & xuất bản',
+                                icon: Sliders,
+                                tone: 'indigo',
+                                onClick: () => onSelectJob(linkedJob.id),
+                              },
+                            ] satisfies RowActionItem[])
+                            : []),
+                        ]}
+                      />
+                    </div>
+                  )}
               </div>
             );
           })}
@@ -325,14 +385,14 @@ export const JobSetupView: React.FC<JobSetupViewProps> = ({
       <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-7">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="rounded-md bg-blue-600 px-2 py-0.5 font-mono text-[10px] font-bold text-white">
                 JOB #{selectedJob.id} ({selectedJob.status})
               </span>
               {jobApplicationsCount > 0 && (
                 <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800 ring-1 ring-amber-200">
                   <Lock className="h-3 w-3" />
-                  Đã có {jobApplicationsCount} đơn (Cấu hình bảo vệ S2.7)
+                  Đã có {jobApplicationsCount} đơn (Cấu hình đã được khóa)
                 </span>
               )}
             </div>
@@ -341,7 +401,7 @@ export const JobSetupView: React.FC<JobSetupViewProps> = ({
             </h2>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <ModernSelect<number>
               value={selectedJob.id}
               onChange={(val) => onSelectJob(Number(val))}
@@ -366,7 +426,7 @@ export const JobSetupView: React.FC<JobSetupViewProps> = ({
                 className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-emerald-700"
               >
                 <Rocket className="h-3.5 w-3.5" />
-                Đăng Tuyển (Publish S2.12)
+                Đăng Tuyển Vị Trí
               </button>
             )}
           </div>
@@ -376,44 +436,46 @@ export const JobSetupView: React.FC<JobSetupViewProps> = ({
         <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs sm:grid-cols-2">
           <div>
             <span className="font-bold text-slate-700">
-              Chỉ tiêu Định biên (`headcount` — Tự đóng khi đủ D13):
+              Chỉ tiêu Định biên (Tự động đóng khi tuyển đủ):
             </span>
-            <div className="mt-2 flex gap-1.5">
-              {[1, 2, 3, 5].map((hc) => {
-                const isBelowFilled = hc < selectedJob.filledCount;
-                return (
-                  <button
-                    key={hc}
-                    type="button"
-                    disabled={!canEditJob || isBelowFilled}
-                    onClick={() => onUpdateJobConfig(selectedJob.id, { headcount: hc })}
-                    title={
-                      isBelowFilled
-                        ? `Không thể giảm chỉ tiêu xuống dưới số lượng đã tuyển (${selectedJob.filledCount})`
-                        : undefined
-                    }
-                    className={cn(
-                      'rounded-lg px-3 py-1.5 font-mono font-bold transition-all',
-                      isBelowFilled
-                        ? 'cursor-not-allowed border border-slate-200 bg-slate-100 text-slate-400 opacity-60'
-                        : 'cursor-pointer',
-                      selectedJob.headcount === hc
-                        ? 'bg-blue-600 text-white shadow-xs'
-                        : !isBelowFilled && 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100',
-                    )}
-                  >
-                    {hc} người
-                  </button>
-                );
-              })}
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {Array.from(new Set([1, 2, 3, 4, 5, selectedJob.headcount]))
+                .sort((a, b) => a - b)
+                .map((hc) => {
+                  const isBelowFilled = hc < selectedJob.filledCount;
+                  return (
+                    <button
+                      key={hc}
+                      type="button"
+                      disabled={!canEditJob || isBelowFilled}
+                      onClick={() => onUpdateJobConfig(selectedJob.id, { headcount: hc })}
+                      title={
+                        isBelowFilled
+                          ? `Không thể giảm chỉ tiêu xuống dưới số lượng đã tuyển (${selectedJob.filledCount})`
+                          : undefined
+                      }
+                      className={cn(
+                        'rounded-lg px-3 py-1.5 font-mono font-bold transition-all',
+                        isBelowFilled
+                          ? 'cursor-not-allowed border border-slate-200 bg-slate-100 text-slate-400 opacity-60'
+                          : 'cursor-pointer',
+                        selectedJob.headcount === hc
+                          ? 'bg-blue-600 text-white shadow-xs'
+                          : !isBelowFilled && 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100',
+                      )}
+                    >
+                      {hc} người
+                    </button>
+                  );
+                })}
             </div>
           </div>
 
           <div>
             <span className="font-bold text-slate-700">
-              Ngưỡng Điểm Chuẩn (`pass_score_threshold` ∈ [1.0, 5.0]):
+              Ngưỡng Điểm Chuẩn (Thang 1.0 – 5.0):
             </span>
-            <div className="mt-2 flex gap-1.5">
+            <div className="mt-2 flex flex-wrap gap-1.5">
               {[3.0, 3.5, 4.0, 4.25].map((th) => (
                 <button
                   key={th}
@@ -422,14 +484,14 @@ export const JobSetupView: React.FC<JobSetupViewProps> = ({
                   onClick={() => onUpdateJobConfig(selectedJob.id, { passScoreThreshold: th })}
                   title={
                     isJobLocked
-                      ? `Đã có ${jobApplicationsCount} đơn — Ngưỡng điểm chuẩn bị khóa bảo vệ (S2.7)`
+                      ? `Đã có ${jobApplicationsCount} đơn — Ngưỡng điểm chuẩn đã được khóa`
                       : undefined
                   }
                   className={cn(
                     'rounded-lg px-3 py-1.5 font-mono font-bold transition-all',
                     !canEditJobConfig ? 'cursor-not-allowed opacity-70' : 'cursor-pointer',
                     selectedJob.passScoreThreshold === th
-                      ? 'bg-amber-500 text-slate-950 font-extrabold shadow-sm shadow-amber-500/20'
+                      ? 'bg-blue-600 text-white shadow-xs'
                       : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100',
                   )}
                 >
@@ -440,16 +502,16 @@ export const JobSetupView: React.FC<JobSetupViewProps> = ({
           </div>
         </div>
 
-        {/* Stage Pipeline Configurator (S2.6) */}
+        {/* Stage Pipeline Configurator */}
         <div className="rounded-xl border border-slate-200 p-4 text-xs">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="font-bold text-slate-900">
-                Cấu Hình Các Vòng Tuyển Dụng (`job_stages` — S2.6, D07)
+                Cấu Hình Các Vòng Tuyển Dụng
               </h3>
               <p className="text-[11px] text-slate-500">
-                Các vòng `SCREENING` và `TEST` là tùy chọn (có thể bật/tắt); 5 vòng cốt lõi là bắt
-                buộc.
+                Các vòng <strong className="font-semibold text-slate-700">Sàng lọc CV</strong> và{' '}
+                <strong className="font-semibold text-slate-700">Bài Test Kỹ thuật</strong> là tùy chọn (có thể bật/tắt); các vòng cốt lõi là bắt buộc.
               </p>
             </div>
             {canEditJob && (
@@ -459,17 +521,17 @@ export const JobSetupView: React.FC<JobSetupViewProps> = ({
                 onClick={() => onSaveStages(selectedJob.id, draftStages)}
                 title={
                   isJobLocked
-                    ? `Đã có ${jobApplicationsCount} đơn — Cấu hình vòng bị khóa bảo vệ (S2.7)`
+                    ? `Đã có ${jobApplicationsCount} đơn — Cấu hình vòng đã được khóa`
                     : 'Lưu Cấu Hình Vòng'
                 }
                 className={cn(
-                  'rounded-lg px-3 py-1.5 text-[11px] font-bold transition-all',
+                  'shrink-0 rounded-lg px-3 py-1.5 text-[11px] font-bold transition-all',
                   isJobLocked
                     ? 'cursor-not-allowed bg-slate-200 text-slate-500'
-                    : 'cursor-pointer bg-amber-500 text-slate-950 font-extrabold hover:bg-amber-400 shadow-sm shadow-amber-500/20',
+                    : 'cursor-pointer bg-blue-600 text-white hover:bg-blue-700 shadow-xs',
                 )}
               >
-                {isJobLocked ? 'Vòng Bị Khóa (S2.7)' : 'Lưu Cấu Hình Vòng'}
+                {isJobLocked ? 'Vòng Đã Khóa' : 'Lưu Cấu Hình Vòng'}
               </button>
             )}
           </div>
@@ -479,17 +541,18 @@ export const JobSetupView: React.FC<JobSetupViewProps> = ({
               <div
                 key={st.code}
                 className={cn(
-                  'flex items-center justify-between rounded-xl border px-3 py-2',
+                  'flex items-center justify-between gap-2 rounded-xl border px-3 py-2',
                   st.enabled
                     ? 'border-slate-200 bg-white'
                     : 'border-dashed border-slate-200 bg-slate-50 opacity-60',
                 )}
               >
-                <div className="flex items-center gap-2">
+                <div className="flex min-w-0 flex-1 items-center gap-2">
                   <input
                     type="checkbox"
                     checked={st.enabled}
                     disabled={!canEditJobConfig}
+                    className="shrink-0"
                     onChange={(e) => {
                       const nextEnabled = e.target.checked;
                       setDraftStages((prev) =>
@@ -511,12 +574,12 @@ export const JobSetupView: React.FC<JobSetupViewProps> = ({
                         ),
                       );
                     }}
-                    className="w-36 border-b border-transparent bg-transparent font-semibold text-slate-800 focus:border-blue-600 focus:outline-none"
+                    className="min-w-0 flex-1 rounded-md border-b border-transparent bg-transparent px-1.5 py-0.5 font-semibold text-slate-800 transition-all focus:border-blue-600 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                   />
                 </div>
                 <span
                   className={cn(
-                    'rounded px-1.5 py-0.5 font-mono text-[10px] font-bold',
+                    'shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-bold',
                     st.mandatory
                       ? 'bg-slate-100 text-slate-600'
                       : 'bg-blue-50 text-blue-700',
@@ -529,19 +592,19 @@ export const JobSetupView: React.FC<JobSetupViewProps> = ({
           </div>
         </div>
 
-        {/* Weighted Criteria Editor (S2.8 - S2.10) */}
+        {/* Weighted Criteria Editor */}
         <div className="rounded-xl border border-slate-200 p-4 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="font-bold text-slate-900">
-                Bộ Tiêu Chí Chấm Điểm Có Trọng Số (`scorecard_criteria` — S2.8–S2.10)
+                Bộ Tiêu Chí Chấm Điểm Có Trọng Số
               </h3>
               <p className="text-[11px] text-slate-500">
                 Tổng trọng số các tiêu chí bắt buộc bằng đúng 100%.
               </p>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span
                 className={cn(
                   'rounded-xl px-3 py-1 font-mono text-xs font-extrabold tabular-nums',
@@ -568,7 +631,7 @@ export const JobSetupView: React.FC<JobSetupViewProps> = ({
                   }
                   className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 font-bold text-slate-700 hover:bg-slate-50"
                 >
-                  <Plus className="h-3.5 w-3.5" />
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                   Thêm tiêu chí
                 </button>
               )}
@@ -592,7 +655,7 @@ export const JobSetupView: React.FC<JobSetupViewProps> = ({
                         prev.map((item) => (item.id === c.id ? { ...item, name: val } : item)),
                       );
                     }}
-                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-bold text-slate-900"
+                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-bold text-slate-900 transition-all focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                   />
                   <label className="mt-1.5 inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-600">
                     <input
@@ -612,7 +675,7 @@ export const JobSetupView: React.FC<JobSetupViewProps> = ({
                   </label>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <input
                     type="number"
                     min={1}
@@ -627,18 +690,20 @@ export const JobSetupView: React.FC<JobSetupViewProps> = ({
                         ),
                       );
                     }}
-                    className="w-16 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-right font-mono font-extrabold text-blue-700 tabular-nums"
+                    className="w-16 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-right font-mono font-extrabold text-blue-700 tabular-nums transition-all focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                   />
                   <span className="font-mono font-bold text-slate-500">%</span>
                   {canEditJobConfig && draftCriteria.length > 1 && (
                     <button
                       type="button"
+                      aria-label={`Xóa tiêu chí ${c.name}`}
+                      title="Xóa tiêu chí"
                       onClick={() =>
                         setDraftCriteria((prev) => prev.filter((item) => item.id !== c.id))
                       }
                       className="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
                     >
-                      <Trash2 className="h-4 w-4" />
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
                     </button>
                   )}
                 </div>
@@ -653,7 +718,7 @@ export const JobSetupView: React.FC<JobSetupViewProps> = ({
               onClick={() => onSaveCriteria(selectedJob.id, draftCriteria)}
               title={
                 isJobLocked
-                  ? `Đã có ${jobApplicationsCount} đơn — Barem tiêu chí bị khóa bảo vệ (S2.7)`
+                  ? `Đã có ${jobApplicationsCount} đơn — Barem tiêu chí đã được khóa bảo vệ`
                   : 'Kiểm Tra & Lưu Bộ Tiêu Chí Chấm Điểm'
               }
               className={cn(
@@ -664,8 +729,8 @@ export const JobSetupView: React.FC<JobSetupViewProps> = ({
               )}
             >
               {isJobLocked
-                ? `Barem Đã Bị Khóa Bảo Vệ (S2.7 — Đã có ${jobApplicationsCount} hồ sơ)`
-                : 'Kiểm Tra & Lưu Bộ Tiêu Chí Chấm Điểm (Bắt buộc Tổng = 100% — S2.8)'}
+                ? `Barem Đã Được Khóa (Đã có ${jobApplicationsCount} hồ sơ)`
+                : 'Kiểm Tra & Lưu Bộ Tiêu Chí Chấm Điểm (Tổng = 100%)'}
             </button>
           )}
         </div>
@@ -677,7 +742,7 @@ export const JobSetupView: React.FC<JobSetupViewProps> = ({
       <AnimatedSpringDialog
         open={isCreateReqOpen}
         onOpenChange={setIsCreateReqOpen}
-        title="Tạo Yêu Cầu Định Biên Mới (Job Requisition — S2.1)"
+        title="Tạo Yêu Cầu Định Biên Mới"
         subtitle={`Phòng ban: ${currentUser.department}`}
         icon={<Plus className="h-5 w-5" />}
         iconClassName="bg-emerald-100 text-emerald-600"
@@ -751,7 +816,7 @@ export const JobSetupView: React.FC<JobSetupViewProps> = ({
           </div>
         </form>
       </AnimatedSpringDialog>
-    </div>
+    </MotionSection>
   );
 };
 

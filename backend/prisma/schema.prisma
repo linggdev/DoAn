@@ -194,6 +194,7 @@ model Application {
   currentStageId   Int               @map("current_stage_id")
   resumeUrl        String            @map("resume_url") // snapshot CV lúc nộp (D09)
   trackingToken    String            @unique @default(uuid()) @map("tracking_token") @db.Uuid
+  cvReviewJson     Json?             @map("cv_review_json")
   overallScore     Decimal?          @map("overall_score") @db.Decimal(3, 2)
   hasVarianceAlert Boolean           @default(false) @map("has_variance_alert")
   isDisqualified   Boolean           @default(false) @map("is_disqualified")

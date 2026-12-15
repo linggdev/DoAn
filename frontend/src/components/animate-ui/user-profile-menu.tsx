@@ -59,8 +59,8 @@ const ROLE_CAPABILITIES: Record<
         allowed: true,
       },
       {
-        name: 'Giám sát Audit Trail Log',
-        desc: 'Truy vết thời gian thực mọi thao tác FSM, chấm điểm và chuyển trạng thái',
+        name: 'Giám sát Nhật ký Hệ thống',
+        desc: 'Truy vết thời gian thực mọi thao tác quy trình, chấm điểm và chuyển vòng',
         allowed: true,
       },
       {
@@ -82,7 +82,7 @@ const ROLE_CAPABILITIES: Record<
     permissions: [
       {
         name: 'Vận hành Kanban 6 vòng tuyển dụng',
-        desc: 'Kéo thả ứng viên qua Finite State Machine (APPLIED -> HIRED)',
+        desc: 'Kéo thả và điều phối ứng viên xuyên suốt quy trình từ Ứng tuyển đến Trúng tuyển',
         allowed: true,
       },
       {
@@ -155,8 +155,8 @@ const ROLE_CAPABILITIES: Record<
         allowed: true,
       },
       {
-        name: 'Tham gia phiên Hiệu chuẩn (Calibration)',
-        desc: 'Thảo luận làm rõ khi phát hiện độ lệch điểm đánh giá > 1.5 giữa giám khảo',
+        name: 'Tham gia phiên Hiệu chuẩn điểm hội đồng',
+        desc: 'Thảo luận làm rõ khi phát hiện độ lệch điểm đánh giá giữa các giám khảo',
         allowed: true,
       },
     ],
@@ -508,7 +508,7 @@ export const UserProfileMenu: React.FC<UserProfileMenuProps> = ({
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={() => setProfileModalOpen(false)}
-              className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs"
+              className="fixed inset-0 bg-slate-600/25 backdrop-blur-xs"
             />
 
             <motion.div
@@ -667,7 +667,7 @@ export const UserProfileMenu: React.FC<UserProfileMenuProps> = ({
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={() => setPasswordModalOpen(false)}
-              className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs"
+              className="fixed inset-0 bg-slate-600/25 backdrop-blur-xs"
             />
 
             <motion.div
@@ -821,7 +821,7 @@ export const UserProfileMenu: React.FC<UserProfileMenuProps> = ({
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={() => setRbacModalOpen(false)}
-              className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs"
+              className="fixed inset-0 bg-slate-600/25 backdrop-blur-xs"
             />
 
             <motion.div

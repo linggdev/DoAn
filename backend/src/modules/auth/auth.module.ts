@@ -181,7 +181,22 @@ export class AuthService {
     return this.prisma.user.update({
       where: { id },
       data: { status },
-      select: { id: true, email: true, fullName: true, role: true, status: true },
+      select: { id: true, email: true, fullName: true, role: true, departmentId: true, status: true },
+    });
+  }
+
+  async updateUserRole(id: number, role: Role, departmentId?: number | null) {
+    if (!Object.values(Role).includes(role)) {
+      throw new DomainError('USER_INVALID', 'Vai trò người dùng không hợp lệ');
+    }
+    const data: { role: Role; departmentId?: number | null } = { role };
+    if (departmentId !== undefined) {
+      data.departmentId = departmentId;
+    }
+    return this.prisma.user.update({
+      where: { id },
+      data,
+      select: { id: true, email: true, fullName: true, role: true, departmentId: true, status: true },
     });
   }
 
@@ -201,6 +216,31 @@ export class AuthService {
     return this.prisma.$transaction(async (tx) => {
       const dept = await tx.department.create({
         data: { name, managerId: dto.managerId ?? null },
+      });
+      if (dto.managerId) {
+        await tx.user.update({
+          where: { id: dto.managerId },
+          data: { departmentId: dept.id },
+        });
+      }
+      return dept;
+    });
+  }
+
+  async updateDepartment(id: number, dto: { name?: string; managerId?: number | null }) {
+    const data: { name?: string; managerId?: number | null } = {};
+    if (dto.name !== undefined) {
+      const trimmed = dto.name.trim();
+      if (!trimmed) throw new DomainError('DEPT_INVALID', 'Tên phòng ban không được để trống');
+      data.name = trimmed;
+    }
+    if (dto.managerId !== undefined) {
+      data.managerId = dto.managerId;
+    }
+    return this.prisma.$transaction(async (tx) => {
+      const dept = await tx.department.update({
+        where: { id },
+        data,
       });
       if (dto.managerId) {
         await tx.user.update({
@@ -270,6 +310,15 @@ export class AuthController {
     return this.authService.updateUserStatus(id, body.status);
   }
 
+  @Roles(Role.ADMIN)
+  @Patch('users/:id/role')
+  updateRole(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: { role: Role; departmentId?: number | null },
+  ) {
+    return this.authService.updateUserRole(id, body.role, body.departmentId);
+  }
+
   @Public()
   @Get('departments')
   listDepartments() {
@@ -280,6 +329,15 @@ export class AuthController {
   @Post('departments')
   createDepartment(@Body() body: { name: string; managerId?: number | null }) {
     return this.authService.createDepartment(body);
+  }
+
+  @Roles(Role.ADMIN)
+  @Patch('departments/:id')
+  updateDepartment(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: { name?: string; managerId?: number | null },
+  ) {
+    return this.authService.updateDepartment(id, body);
   }
 }
 

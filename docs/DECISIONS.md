@@ -37,3 +37,11 @@
 - Quét trùng chuyển từ guard `APPLIED → SCREENING` sang lúc nộp đơn (D09).
 - Knock-out cá nhân `≤ 1.5` chuyển từ "loại ngay" sang "buộc calibration" (D04).
 
+## Quyết định bổ sung khi hoàn thiện Full-Stack (V2.1)
+
+| ID | Chủ đề | Quyết định | Lý do |
+| :--- | :--- | :--- | :--- |
+| D19 | Thẩm định & Sàng lọc CV (`CV Screening`) | Hỗ trợ đánh giá CV có cấu trúc (`decision: QUALIFIED\|HOLD\|REJECT`, `fitScore 1.0–5.0` bước `0.5`, `matchedSkills`, `missingSkills`, `note`) kết hợp phân tích từ khóa/thâm niên & kiểm tra định dạng `.pdf` (`GUARD_RESUME_MISSING`). Dữ liệu đồng bộ cả Frontend (`Candidate360Dialog`) và Backend (`PATCH /api/applications/:id/cv-review`). | Biến bước sàng lọc hồ sơ đầu vào thành quy trình có vết kiểm toán và tiêu chí rõ ràng trước vòng Phỏng vấn. |
+| D20 | Chuẩn UI Luminous & Hợp đồng Mã lỗi / Seed thống nhất | 1) Giao diện Frontend dùng **Luminous Palette** (cấm `bg-slate-900`, `bg-slate-950`, `bg-black`), 100% modal dùng `AnimatedSpringDialog`, bộ lọc `ModernSelect`, phân trang `TablePagination` (mặc định 10 dòng), nút tìm kiếm Amber (`bg-amber-500`).<br/>2) Mã lỗi chuẩn thống nhất theo Backend & `frontend/src/lib/errors.ts` (`APPLY_*`, `GUARD_*`, `REQ_*`, `JOB_*`, `CRITERIA_*`, `EVAL_*`, `CALIB_*`, `USER_*`, `AUTH_*`, `RBAC_*`).<br/>3) Tài khoản mẫu chuẩn dùng tên miền `@ats.local` (`admin@ats.local`, `hm.eng@ats.local`, `hr@ats.local`, `int1@ats.local`, `int2@ats.local`) + ứng viên `tuan.nguyen@dev.vn`, mật khẩu chung `Password@123`. | Loại bỏ sai lệch giữa tài liệu đặc tả cũ, thiết kế mới (`AGENTS.md`) và mã nguồn thực tế khi tích hợp Full-Stack. |
+
+

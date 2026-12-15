@@ -128,7 +128,7 @@ export const AnimatedScoreTicker: React.FC<AnimatedScoreTickerProps> = ({
         <div
           style={{ left: `${thresholdPercent}%` }}
           title={`Ngưỡng đậu ${threshold.toFixed(2)}`}
-          className="absolute top-0 bottom-0 z-10 w-0.5 bg-slate-900/70"
+          className="absolute top-0 bottom-0 z-10 w-0.5 bg-indigo-700/80"
         />
         <motion.div
           initial={false}

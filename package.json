@@ -9,7 +9,11 @@
     "dev:backend": "npm --prefix backend run start:dev",
     "build": "npm --prefix frontend run build && npm --prefix backend run build",
     "test": "npm --prefix backend test -- --forceExit",
-    "seed": "npm --prefix backend run seed"
+    "seed": "npm --prefix backend run seed",
+    "harness:ui": "node scripts/ui-harness/check.mjs",
+    "harness:admin": "node scripts/ui-harness/check.mjs --role admin",
+    "harness:hr": "node scripts/ui-harness/check.mjs --role hr",
+    "harness:hm": "node scripts/ui-harness/check.mjs --role hm"
   }
 }
 

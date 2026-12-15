@@ -26,7 +26,7 @@ import {
   Video,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AnimatedSidebar,
   ROLE_META,
@@ -46,6 +46,7 @@ import {
   EmailOutboxDialog,
 } from '@/components/modals/candidate-360-dialog';
 import { AdminPortalView } from '@/components/portals/admin-portal';
+import { AnalyticsDashboard } from '@/components/analytics/analytics-dashboard';
 import { CandidatePortalView } from '@/components/portals/candidate-portal';
 import { EvaluationStudioView } from '@/components/portals/evaluation-studio';
 import { HiringManagerPortalView } from '@/components/portals/hiring-manager-portal';
@@ -76,12 +77,89 @@ import {
   StageCode,
   StageDef,
 } from '@/lib/store';
+import { atsApi, extractApiError, getAccessToken, setAccessToken } from '@/lib/api';
+import {
+  fetchBackendStoreSnapshot,
+  formatScheduleIso,
+  toBackendRecommendation,
+} from '@/lib/backend-sync';
 import { cn } from '@/lib/utils';
 
 export function App() {
-  // Persistent State Store (localStorage)
+  // Persistent State Store (localStorage) + Backend Health State
   const [store, setStore] = useState<AtsPersistentState>(() => loadPersistedState());
+  const storeRef = useRef<AtsPersistentState>(store);
+  useEffect(() => {
+    storeRef.current = store;
+  }, [store]);
+
   const [currentUserId, setCurrentUserId] = useState<number | null>(() => loadSessionUserId());
+  const [backendOnline, setBackendOnline] = useState<boolean | null>(null);
+
+  const currentUser = useMemo(
+    () => store.users.find((u) => u.id === currentUserId && u.status === 'ACTIVE') ?? null,
+    [store.users, currentUserId],
+  );
+
+  const syncFromBackend = useCallback(
+    async (roleOverride?: UserRole, viewerOverride?: AccountUser | null) => {
+      const token = getAccessToken();
+      if (!token) return false;
+      const resolvedViewer = viewerOverride ?? currentUser;
+      const role = roleOverride ?? resolvedViewer?.role;
+      if (!role || !resolvedViewer) return false;
+
+      try {
+        const snapshot = await fetchBackendStoreSnapshot(
+          role,
+          resolvedViewer,
+          storeRef.current,
+        );
+        setStore(snapshot);
+        if (snapshot.jobs.length > 0) {
+          setSelectedJobId((prevId) =>
+            snapshot.jobs.some((j) => j.id === prevId) ? prevId : snapshot.jobs[0].id,
+          );
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [currentUser],
+  );
+
+  useEffect(() => {
+    let active = true;
+    atsApi.checkHealth().then(async (ok) => {
+      if (!active) return;
+      setBackendOnline(ok);
+      if (ok && getAccessToken()) {
+        try {
+          const me = await atsApi.me();
+          if (!active || !me?.id) return;
+          const meUser: AccountUser = {
+            id: Number(me.id),
+            fullName: String(me.fullName),
+            email: String(me.email),
+            phone: '0900000000',
+            password: 'Password@123',
+            role: me.role as UserRole,
+            department: 'Engineering',
+            status: 'ACTIVE',
+          };
+          setCurrentUserId(meUser.id);
+          await syncFromBackend(me.role as UserRole, meUser);
+        } catch {
+          setAccessToken(null);
+        }
+      }
+    });
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     savePersistedState(store);
@@ -91,10 +169,15 @@ export function App() {
     saveSessionUserId(currentUserId);
   }, [currentUserId]);
 
-  const currentUser = useMemo(
-    () => store.users.find((u) => u.id === currentUserId && u.status === 'ACTIVE') ?? null,
-    [store.users, currentUserId],
-  );
+  const showBackendGuardError = (err: unknown, candidateName?: string) => {
+    const parsed = extractApiError(err);
+    setViolation({
+      open: true,
+      code: parsed.code || 'BACKEND_ERROR',
+      message: parsed.rawMessage || parsed.description || parsed.title,
+      candidateName,
+    });
+  };
 
   // Auth Screen State
   const [authTab, setAuthTab] = useState<'login' | 'register'>('login');
@@ -109,10 +192,18 @@ export function App() {
   const [regRole, setRegRole] = useState<UserRole>('CANDIDATE');
   const [regDepartment, setRegDepartment] = useState('Engineering');
 
-  // Portal Navigation & Selected Job
+  // Portal Navigation & Selected Job (synchronized with URL ?view=... for F5 & Back/Forward)
   const [activeSection, setActiveSection] = useState<string>(() => {
     const u = store.users.find((item) => item.id === loadSessionUserId());
-    return u ? ROLE_NAV_CONFIG[u.role][0].id : 'hr-kanban';
+    if (!u) return 'hr-kanban';
+    const validIds = ROLE_NAV_CONFIG[u.role].map((i) => i.id);
+    if (typeof window !== 'undefined') {
+      const urlView = new URLSearchParams(window.location.search).get('view');
+      if (urlView && validIds.includes(urlView)) {
+        return urlView;
+      }
+    }
+    return validIds[0];
   });
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [selectedJobId, setSelectedJobId] = useState<number>(1001);
@@ -163,14 +254,49 @@ export function App() {
     [store.users],
   );
 
-  // Pastikan activeSection luôn thuộc Role của tài khoản đang đăng nhập (Strict RBAC Boundary)
+  // Đảm bảo activeSection luôn thuộc Role của tài khoản đang đăng nhập (Strict RBAC Boundary)
+  // Đồng bộ URL ?view=<section> với Browser History API (F5 giữ nguyên trang, Back/Forward hoạt động)
   useEffect(() => {
-    if (!currentUser) return;
+    if (typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    if (!currentUser) {
+      if (url.searchParams.has('view')) {
+        url.searchParams.delete('view');
+        window.history.replaceState(null, '', url.toString());
+      }
+      return;
+    }
     const validIds = ROLE_NAV_CONFIG[currentUser.role].map((i) => i.id);
     if (!validIds.includes(activeSection)) {
       setActiveSection(validIds[0]);
+      return;
+    }
+    const currentViewParam = url.searchParams.get('view');
+    if (currentViewParam !== activeSection) {
+      url.searchParams.set('view', activeSection);
+      if (!currentViewParam) {
+        window.history.replaceState({ view: activeSection }, '', url.toString());
+      } else {
+        window.history.pushState({ view: activeSection }, '', url.toString());
+      }
     }
   }, [currentUser, activeSection]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onPopState = () => {
+      if (!currentUser) return;
+      const validIds = ROLE_NAV_CONFIG[currentUser.role].map((i) => i.id);
+      const urlView = new URLSearchParams(window.location.search).get('view');
+      if (urlView && validIds.includes(urlView)) {
+        setActiveSection(urlView);
+      } else {
+        setActiveSection(validIds[0]);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [currentUser]);
 
   const nowFormatted = () => {
     const d = new Date();
@@ -284,10 +410,10 @@ export function App() {
       setViolation({
         open: true,
         code: 'EVAL_NOT_PARTICIPANT',
-        message: 'Chỉ giám khảo được phân công mới có quyền nộp phiếu chấm điểm độc lập này (S4.2).',
+        message: 'Chỉ giám khảo được phân công trong hội đồng mới có quyền nộp phiếu chấm điểm độc lập này.',
         candidateName: cand.fullName,
         fromStageName: currentUser.fullName,
-        toStageName: 'PANEL GUARD',
+        toStageName: 'KIỂM TRA HỘI ĐỒNG',
       });
       return;
     }
@@ -308,10 +434,10 @@ export function App() {
       setViolation({
         open: true,
         code: 'EVAL_ALREADY_SUBMITTED',
-        message: `Phiếu chấm điểm của "${sh.interviewerName}" đã được nộp trước đó. Theo quy tắc D06 (S4.3), phiếu đã nộp là bất biến và không được phép chỉnh sửa!`,
+        message: `Phiếu chấm điểm của "${sh.interviewerName}" đã được nộp trước đó. Phiếu đã nộp được khóa cố định và không được phép chỉnh sửa.`,
         candidateName: cand.fullName,
         fromStageName: sh.interviewerName,
-        toStageName: 'IMMUTABLE SCORECARD',
+        toStageName: 'PHIẾU ĐÃ KHÓA',
       });
       return;
     }
@@ -334,7 +460,7 @@ export function App() {
         setViolation({
           open: true,
           code: 'EVAL_INCOMPLETE_SCORES',
-          message: `Phiếu chấm thiếu điểm cho tiêu chí "${crit.name}" (S4.1, S4.2).`,
+          message: `Phiếu chấm còn thiếu điểm cho tiêu chí "${crit.name}".`,
           candidateName: cand.fullName,
         });
         return;
@@ -343,7 +469,7 @@ export function App() {
         setViolation({
           open: true,
           code: 'EVAL_INVALID_SCORE',
-          message: `Điểm của tiêu chí "${crit.name}" (${scoreVal}) phải nằm trong [1.0, 5.0] theo bước nhảy 0.5 (D02, S4.2).`,
+          message: `Điểm của tiêu chí "${crit.name}" (${scoreVal}) phải nằm trong thang từ 1.0 đến 5.0 theo bước nhảy 0.5.`,
           candidateName: cand.fullName,
         });
         return;
@@ -357,6 +483,22 @@ export function App() {
     const individualScore = Math.round(weightedHalfSum / 2) / 100;
 
     const ts = nowFormatted();
+    if (backendOnline && getAccessToken() && cand.activeInterviewId) {
+      const ivId = cand.activeInterviewId;
+      void atsApi
+        .submitEvaluation(ivId, {
+          recommendation: toBackendRecommendation(sh.recommendation),
+          overallComment: sh.comment || undefined,
+          scores: job.criteria.map((crit) => ({
+            criteriaId: crit.id,
+            score: Number(sh.scores[crit.id] ?? 3.0),
+            comment: sh.criterionComments[crit.id] || undefined,
+          })),
+        })
+        .then(() => syncFromBackend())
+        .catch((err) => showBackendGuardError(err, cand.fullName));
+    }
+
     setStore((prev) => ({
       ...prev,
       candidates: prev.candidates.map((c) =>
@@ -430,11 +572,73 @@ export function App() {
       'CV_SCREENING_REVIEW',
       `Đánh giá hồ sơ CV của ${cand.fullName}: ${review.decision} (${review.fitScore.toFixed(1)}/5.0)`,
     );
+    if (backendOnline && getAccessToken()) {
+      void atsApi
+        .reviewCv(candId, {
+          decision: review.decision,
+          fitScore: review.fitScore,
+          matchedSkills: review.matchedSkills,
+          missingSkills: review.missingSkills,
+          note: review.note,
+        })
+        .then(() => syncFromBackend())
+        .catch((err) => showBackendGuardError(err, cand.fullName));
+    }
   };
 
-  const handleLoginSubmit = (e: React.FormEvent) => {
+  const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const norm = normalizeEmailInput(loginEmail);
+
+    if (backendOnline) {
+      try {
+        const res = await atsApi.login({ email: norm, password: loginPassword });
+        if (res?.accessToken && res?.user) {
+          setAccessToken(res.accessToken);
+          const apiUser = res.user;
+          const resolvedId = Number(apiUser.id);
+          const apiAccount: AccountUser = {
+            id: resolvedId,
+            fullName: String(apiUser.fullName),
+            email: String(apiUser.email),
+            phone: '0900000000',
+            password: loginPassword,
+            role: apiUser.role as UserRole,
+            department:
+              apiUser.departmentName ||
+              (apiUser.role === 'CANDIDATE' ? 'Ứng viên bên ngoài' : 'General'),
+            status: (apiUser.status as 'ACTIVE' | 'INACTIVE') || 'ACTIVE',
+          };
+          setStore((prev) => {
+            const exists = prev.users.some(
+              (u) => normalizeEmailInput(u.email) === normalizeEmailInput(apiAccount.email),
+            );
+            return {
+              ...prev,
+              users: exists
+                ? prev.users.map((u) =>
+                    normalizeEmailInput(u.email) === normalizeEmailInput(apiAccount.email)
+                      ? { ...u, ...apiAccount, phone: u.phone }
+                      : u,
+                  )
+                : [...prev.users, apiAccount],
+            };
+          });
+          setAuthError(null);
+          setCurrentUserId(resolvedId);
+          setActiveSection(ROLE_NAV_CONFIG[apiAccount.role][0].id);
+          await syncFromBackend(apiAccount.role, apiAccount);
+          return;
+        }
+      } catch (err: unknown) {
+        const parsed = extractApiError(err);
+        if (parsed.statusCode && parsed.statusCode < 500) {
+          setAuthError(`${parsed.code} (${parsed.statusCode}): ${parsed.rawMessage || parsed.title}`);
+          return;
+        }
+      }
+    }
+
     const found = store.users.find((u) => normalizeEmailInput(u.email) === norm);
     if (!found || found.password !== loginPassword) {
       setAuthError(
@@ -453,13 +657,75 @@ export function App() {
     setActiveSection(ROLE_NAV_CONFIG[found.role][0].id);
   };
 
-  const handleRegisterSubmit = (e: React.FormEvent) => {
+  const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const normEmail = normalizeEmailInput(regEmail);
     if (!regName.trim() || !normEmail || regPassword.length < 6) {
       setAuthError('USER_INVALID (400): Vui lòng nhập đủ họ tên, email và mật khẩu ≥ 6 ký tự.');
       return;
     }
+
+    if (backendOnline) {
+      try {
+        const matchedDept = store.departments.find(
+          (d) => d.name.toLowerCase() === regDepartment.toLowerCase(),
+        );
+        const res = await atsApi.register({
+          fullName: regName.trim(),
+          email: normEmail,
+          phone: normalizePhoneInput(regPhone) || undefined,
+          password: regPassword,
+          role: regRole,
+          departmentId: regRole === 'CANDIDATE' ? null : (matchedDept?.id ?? null),
+        });
+        if (res?.accessToken && res?.user) {
+          setAccessToken(res.accessToken);
+          const normPhone = normalizePhoneInput(regPhone) || '0909123456';
+          const apiAccount: AccountUser = {
+            id: Number(res.user.id),
+            fullName: String(res.user.fullName),
+            email: String(res.user.email),
+            phone: normPhone,
+            password: regPassword,
+            role: res.user.role as UserRole,
+            department:
+              res.user.departmentName ||
+              (res.user.role === 'CANDIDATE' ? 'Ứng viên bên ngoài' : regDepartment),
+            status: 'ACTIVE',
+          };
+          setStore((prev) => ({
+            ...prev,
+            users: [
+              ...prev.users.filter((u) => normalizeEmailInput(u.email) !== normEmail),
+              apiAccount,
+            ],
+            auditLogs: [
+              {
+                id: Date.now() + 1,
+                time: nowFormatted(),
+                actorName: apiAccount.fullName,
+                actorRole: apiAccount.role,
+                action: 'USER_REGISTER',
+                detail: `Đăng ký tài khoản mới (${apiAccount.email}) với Role cố định: ${apiAccount.role}`,
+              },
+              ...prev.auditLogs,
+            ],
+          }));
+          setAuthError(null);
+          setCurrentUserId(apiAccount.id);
+          setActiveSection(ROLE_NAV_CONFIG[apiAccount.role][0].id);
+          await syncFromBackend(apiAccount.role, apiAccount);
+          return;
+        }
+      } catch (err: unknown) {
+        const parsed = extractApiError(err);
+        if (parsed.statusCode && parsed.statusCode < 500) {
+          setAuthError(`${parsed.code} (${parsed.statusCode}): ${parsed.rawMessage || parsed.title}`);
+          return;
+        }
+      }
+    }
+
     if (store.users.some((u) => normalizeEmailInput(u.email) === normEmail)) {
       setAuthError(`USER_EMAIL_TAKEN (409): Email "${normEmail}" đã được đăng ký trước đó.`);
       return;
@@ -496,6 +762,7 @@ export function App() {
   };
 
   const handleLogout = () => {
+    setAccessToken(null);
     setCurrentUserId(null);
     setAuthError(null);
   };
@@ -569,7 +836,7 @@ export function App() {
       setViolation({
         open: true,
         code: 'GUARD_TERMINAL_STATE',
-        message: `Hồ sơ của "${cand.fullName}" đã ở trạng thái kết thúc (${cand.stageCode} — S3.11), không thể kéo sang vòng khác.`,
+        message: `Hồ sơ của "${cand.fullName}" đã ở trạng thái kết thúc (${currentStage.name}), không thể chuyển sang vòng khác.`,
         candidateName: cand.fullName,
         fromStageName: currentStage.name,
         toStageName: targetStage.name,
@@ -595,7 +862,7 @@ export function App() {
       setViolation({
         open: true,
         code: 'GUARD_NOT_NEXT_STAGE',
-        message: `Không được nhảy cóc hoặc kéo lùi từ "${currentStage.name}" sang "${targetStage.name}". Vòng kế tiếp hợp lệ là "${nextExpected?.name ?? '—'}" (S3.9, D08).`,
+        message: `Không được nhảy cóc hoặc chuyển lùi từ "${currentStage.name}" sang "${targetStage.name}". Vòng kế tiếp hợp lệ là "${nextExpected?.name ?? '—'}".`,
         candidateName: cand.fullName,
         fromStageName: currentStage.name,
         toStageName: targetStage.name,
@@ -627,11 +894,11 @@ export function App() {
       setViolation({
         open: true,
         code: 'GUARD_INTERVIEW_REQUIRED',
-        message: `Ứng viên "${cand.fullName}" chưa có lịch phỏng vấn đang hoạt động (S3.12). Mở hộp thoại chọn Hội đồng & tạo lịch .ics ngay?`,
+        message: `Ứng viên "${cand.fullName}" chưa có lịch phỏng vấn đang hoạt động. Mở hộp thoại chọn Hội đồng và tạo lịch mời phỏng vấn ngay?`,
         candidateName: cand.fullName,
         fromStageName: currentStage.name,
         toStageName: targetStage.name,
-        actionLabel: 'Xếp lịch phỏng vấn (.ics)',
+        actionLabel: 'Xếp lịch phỏng vấn',
         onActionClick: () => setScheduleTargetId(cand.id),
       });
       return;
@@ -644,7 +911,7 @@ export function App() {
         setViolation({
           open: true,
           code: 'GUARD_SCORECARDS_INCOMPLETE',
-          message: `Hội đồng mới nộp ${m.submittedCount}/${m.panelSize} phiếu chấm (S3.15). Còn ${m.panelSize - m.submittedCount} giám khảo chưa nộp phiếu!`,
+          message: `Hội đồng mới nộp ${m.submittedCount}/${m.panelSize} phiếu chấm. Còn ${m.panelSize - m.submittedCount} giám khảo chưa hoàn tất đánh giá.`,
           candidateName: cand.fullName,
           fromStageName: currentStage.name,
           toStageName: targetStage.name,
@@ -657,7 +924,7 @@ export function App() {
         setViolation({
           open: true,
           code: 'GUARD_DISQUALIFIED',
-          message: `Ứng viên "${cand.fullName}" vi phạm tiêu chí ĐIỂM LIỆT (Knock-out Rule: TB tiêu chí bắt buộc < 2.0 — S3.16). Khóa quyền chuyển sang OFFER!`,
+          message: `Ứng viên "${cand.fullName}" không đạt tiêu chí bắt buộc (điểm trung bình tiêu chí điều kiện dưới 2.0). Không thể chuyển sang vòng Đề nghị nhận việc.`,
           candidateName: cand.fullName,
           fromStageName: currentStage.name,
           toStageName: targetStage.name,
@@ -668,11 +935,11 @@ export function App() {
         setViolation({
           open: true,
           code: 'GUARD_VARIANCE_UNRESOLVED',
-          message: `Giữa các giám khảo có độ lệch điểm Δ ≥ 2.0 (S3.17). Bắt buộc phải ghi biên bản họp Calibration trước khi chuyển sang OFFER!`,
+          message: `Giữa các giám khảo đang có chênh lệch điểm đáng kể (từ 2.0 điểm trở lên). Vui lòng ghi biên bản họp hiệu chuẩn trước khi chuyển sang vòng Đề nghị.`,
           candidateName: cand.fullName,
           fromStageName: currentStage.name,
           toStageName: targetStage.name,
-          actionLabel: 'Ghi biên bản Calibration',
+          actionLabel: 'Ghi biên bản hiệu chuẩn',
           onActionClick: () => {
             setCalibrationTargetId(cand.id);
             setCalibrationInput('');
@@ -684,7 +951,7 @@ export function App() {
         setViolation({
           open: true,
           code: 'GUARD_SCORE_BELOW_THRESHOLD',
-          message: `Điểm tổng kết trọng số S = ${m.overallScore?.toFixed(2)} chưa đạt ngưỡng chuẩn ${job.passScoreThreshold.toFixed(2)} của vị trí này (S3.18).`,
+          message: `Điểm tổng hợp (${m.overallScore?.toFixed(2)}) chưa đạt ngưỡng chuẩn (${job.passScoreThreshold.toFixed(2)}) của vị trí này.`,
           candidateName: cand.fullName,
           fromStageName: currentStage.name,
           toStageName: targetStage.name,
@@ -699,7 +966,7 @@ export function App() {
         setViolation({
           open: true,
           code: 'GUARD_OFFER_NOT_APPROVED',
-          message: `Offer của "${cand.fullName}" chưa được Trưởng bộ phận (Hiring Manager) phê duyệt (S3.19, D11). Hãy Đăng xuất và Đăng nhập bằng tài khoản Hiring Manager (hm.eng@ats.local) để phê duyệt Offer!`,
+          message: `Đề nghị tuyển dụng của "${cand.fullName}" chưa được Trưởng bộ phận phụ trách phê duyệt. Vui lòng chuyển sang tài khoản Trưởng bộ phận để duyệt Offer trước khi chốt tuyển.`,
           candidateName: cand.fullName,
           fromStageName: currentStage.name,
           toStageName: targetStage.name,
@@ -711,7 +978,7 @@ export function App() {
         setViolation({
           open: true,
           code: 'GUARD_HEADCOUNT_FULL',
-          message: `Vị trí "${job.title}" đã tuyển đủ định biên (${job.filledCount}/${job.headcount} — S3.22). Chặn tuyển lố chỉ tiêu!`,
+          message: `Vị trí "${job.title}" đã tuyển đủ định biên (${job.filledCount}/${job.headcount}). Hệ thống chặn chốt tuyển vượt quá chỉ tiêu.`,
           candidateName: cand.fullName,
           fromStageName: currentStage.name,
           toStageName: targetStage.name,
@@ -722,6 +989,19 @@ export function App() {
       const nextFilled = job.filledCount + 1;
       const willAutoClose = nextFilled >= job.headcount;
       const ts = nowFormatted();
+
+      if (backendOnline && getAccessToken()) {
+        void atsApi
+          .transitionStage(candidateId, {
+            toStageId: targetStage.id,
+            note: `Chốt tuyển dụng (HIRED). Định biên: ${nextFilled}/${job.headcount}`,
+          })
+          .then(() => syncFromBackend())
+          .catch((err) => {
+            void syncFromBackend();
+            showBackendGuardError(err, cand.fullName);
+          });
+      }
 
       setStore((prev) => ({
         ...prev,
@@ -771,7 +1051,7 @@ export function App() {
             return {
               ...c,
               stageCode: 'REJECTED',
-              rejectReason: 'Vị trí đã tuyển đủ định biên (Auto-closed D13, S3.21)',
+              rejectReason: 'Vị trí đã tuyển đủ định biên',
               logs: [
                 ...c.logs,
                 {
@@ -780,7 +1060,7 @@ export function App() {
                   toStageCode: 'REJECTED',
                   actorName: 'SYSTEM_TRANSACTION',
                   actorRole: 'SYSTEM',
-                  note: 'Vị trí đã tuyển đủ định biên (Auto-closed D13)',
+                  note: 'Vị trí đã tuyển đủ định biên',
                   createdAt: ts,
                 },
               ],
@@ -809,7 +1089,7 @@ export function App() {
             action: 'HIRE_CANDIDATE',
             detail: `Chốt tuyển ${cand.fullName} (${nextFilled}/${job.headcount})${
               willAutoClose
-                ? ' → Tự động đóng Job & chuyển các đơn còn lại sang REJECTED (S3.21)!'
+                ? ' → Tự động đóng vị trí tuyển dụng và kết thúc các hồ sơ còn lại.'
                 : ''
             }`,
           },
@@ -821,6 +1101,19 @@ export function App() {
 
     // Các vòng thông thường (SCREENING, TEST, INTERVIEW, OFFER)
     const ts = nowFormatted();
+    if (backendOnline && getAccessToken()) {
+      void atsApi
+        .transitionStage(candidateId, {
+          toStageId: targetStage.id,
+          note: `Chuyển từ vòng ${currentStage.name} sang ${targetStage.name}`,
+        })
+        .then(() => syncFromBackend())
+        .catch((err) => {
+          void syncFromBackend();
+          showBackendGuardError(err, cand.fullName);
+        });
+    }
+
     setStore((prev) => ({
       ...prev,
       candidates: prev.candidates.map((c) =>
@@ -857,7 +1150,7 @@ export function App() {
     }));
   };
 
-  // S3.14: Hủy lịch phỏng vấn (chỉ khi chưa có giám khảo nào nộp phiếu)
+  // Hủy lịch phỏng vấn (chỉ khi chưa có giám khảo nào nộp phiếu)
   const handleCancelInterview = (candidateId: number) => {
     const cand = store.candidates.find((c) => c.id === candidateId);
     if (!cand) return;
@@ -865,22 +1158,424 @@ export function App() {
       setViolation({
         open: true,
         code: 'INTERVIEW_HAS_SCORECARDS',
-        message: `Không thể hủy buổi phỏng vấn của "${cand.fullName}" vì đã có giám khảo nộp phiếu chấm điểm (S3.14).`,
+        message: `Không thể hủy buổi phỏng vấn của "${cand.fullName}" vì đã có giám khảo nộp phiếu chấm điểm.`,
         candidateName: cand.fullName,
-        fromStageName: 'INTERVIEW',
-        toStageName: 'CANCEL',
+        fromStageName: 'Phỏng vấn',
+        toStageName: 'Hủy lịch',
       });
       return;
+    }
+    if (backendOnline && getAccessToken() && cand.activeInterviewId) {
+      void atsApi
+        .cancelInterview(cand.activeInterviewId)
+        .then(() => syncFromBackend())
+        .catch((err) => showBackendGuardError(err, cand.fullName));
     }
     setStore((prev) => ({
       ...prev,
       candidates: prev.candidates.map((c) =>
         c.id === candidateId
-          ? { ...c, interviewScheduledAt: null, meetingLink: null, interviewLocation: null }
+          ? {
+              ...c,
+              activeInterviewId: null,
+              interviewScheduledAt: null,
+              meetingLink: null,
+              interviewLocation: null,
+              sheets: [],
+            }
           : c,
       ),
     }));
     appendAudit('CANCEL_INTERVIEW', `Hủy lịch phỏng vấn của ${cand.fullName} (chưa ai nộp phiếu)`);
+  };
+
+  // Shared Backend-Synced Requisition & Job Setup Handlers (Dùng chung cho JobSetupView & HrPortalView)
+  const handleCreateRequisition = (title: string, headcount: number, salaryRange: string) => {
+    if (!currentUser || !title.trim()) return;
+    if (!Number.isInteger(headcount) || headcount <= 0) {
+      setViolation({
+        open: true,
+        code: 'REQ_INVALID_HEADCOUNT',
+        message: 'Số lượng cần tuyển phải là số nguyên lớn hơn 0.',
+        candidateName: title,
+        fromStageName: 'Tạo yêu cầu định biên',
+        toStageName: `Số lượng = ${headcount}`,
+      });
+      return;
+    }
+
+    if (backendOnline && getAccessToken()) {
+      const dept = store.departments.find(
+        (d) => d.name.toLowerCase() === (currentUser.department || '').toLowerCase(),
+      );
+      void atsApi
+        .createRequisition({
+          title: title.trim(),
+          headcount,
+          departmentId: dept?.id ?? store.departments[0]?.id,
+        })
+        .then(() => syncFromBackend())
+        .catch((err) => showBackendGuardError(err, title));
+    }
+
+    const newReq: RequisitionItem = {
+      id: Date.now(),
+      title: title.trim(),
+      department: currentUser.department || 'Engineering',
+      requestedBy: currentUser.fullName,
+      headcount,
+      filledCount: 0,
+      salaryRange: salaryRange || 'Thỏa thuận',
+      status: 'PENDING',
+      hasJobId: null,
+      createdAt: nowFormatted().slice(0, 10),
+    };
+    setStore((prev) => ({
+      ...prev,
+      requisitions: [newReq, ...prev.requisitions],
+    }));
+    appendAudit(
+      'CREATE_REQUISITION',
+      `${currentUser.fullName} tạo phiếu yêu cầu định biên: ${newReq.title} (${headcount} người)`,
+    );
+  };
+
+  const handleDecideRequisition = (reqId: number, decision: 'APPROVED' | 'REJECTED') => {
+    if (!currentUser) return;
+    const req = store.requisitions.find((r) => r.id === reqId);
+    if (!req) return;
+
+    if (backendOnline && getAccessToken()) {
+      void atsApi
+        .decideRequisition(reqId, { decision })
+        .then(() => syncFromBackend())
+        .catch((err) => showBackendGuardError(err, req.title));
+    }
+
+    setStore((prev) => ({
+      ...prev,
+      requisitions: prev.requisitions.map((r) =>
+        r.id === reqId ? { ...r, status: decision } : r,
+      ),
+    }));
+    appendAudit(
+      'DECIDE_REQUISITION',
+      `${currentUser.fullName} ${decision === 'APPROVED' ? 'phê duyệt' : 'từ chối'} phiếu định biên #${reqId} (${req.title})`,
+    );
+  };
+
+  const handleCreateJobFromReq = (req: RequisitionItem) => {
+    if (req.status !== 'APPROVED') {
+      setViolation({
+        open: true,
+        code: 'REQ_NOT_APPROVED',
+        message: 'Yêu cầu định biên phải được phê duyệt trước khi tạo vị trí tuyển dụng.',
+      });
+      return;
+    }
+    if (req.hasJobId || store.jobs.some((j) => j.requisitionId === req.id)) {
+      setViolation({
+        open: true,
+        code: 'REQ_ALREADY_HAS_JOB',
+        message:
+          'Yêu cầu định biên này đã được liên kết với một chiến dịch tuyển dụng đang chạy. Không thể tạo thêm vị trí thứ hai.',
+        candidateName: req.title,
+        fromStageName: 'Định biên đã liên kết',
+        toStageName: 'Từ chối tạo trùng',
+      });
+      return;
+    }
+
+    const defaultCriteria: CriterionDef[] = [
+      { id: 1, name: 'Kiến thức chuyên môn cốt lõi', weightPercent: 50, isKnockout: true },
+      { id: 2, name: 'Tư duy giải quyết vấn đề thực tế', weightPercent: 30, isKnockout: false },
+      { id: 3, name: 'Giao tiếp & Phối hợp đội ngũ', weightPercent: 20, isKnockout: false },
+    ];
+    const description = `Chiến dịch tuyển dụng vị trí ${req.title} cho phòng ${req.department}.`;
+    const requirements = '• Đáp ứng tiêu chuẩn kỹ thuật chuyên môn và văn hóa đội ngũ.';
+
+    if (backendOnline && getAccessToken()) {
+      void atsApi
+        .createJob({
+          requisitionId: req.id,
+          title: req.title,
+          description,
+          requirements,
+          salaryRange: req.salaryRange,
+          passScoreThreshold: 3.5,
+        })
+        .then(async (created: { id: number }) => {
+          if (created?.id) {
+            await atsApi.putJobCriteria(
+              created.id,
+              defaultCriteria.map((c) => ({
+                criteriaName: c.name,
+                weightPercent: c.weightPercent,
+                isKnockout: c.isKnockout,
+              })),
+            );
+            setSelectedJobId(created.id);
+          }
+          await syncFromBackend();
+        })
+        .catch((err) => showBackendGuardError(err, req.title));
+    }
+
+    const newJobId = Date.now();
+    const newJob: JobItem = {
+      id: newJobId,
+      requisitionId: req.id,
+      title: req.title,
+      department: req.department,
+      description,
+      requirements,
+      salaryRange: req.salaryRange,
+      status: 'DRAFT',
+      headcount: req.headcount,
+      filledCount: 0,
+      passScoreThreshold: 3.5,
+      stages: DEFAULT_STAGES_TEMPLATE.map((s) => ({ ...s })),
+      criteria: defaultCriteria,
+      createdAt: nowFormatted().slice(0, 10),
+    };
+    setStore((prev) => ({
+      ...prev,
+      jobs: [newJob, ...prev.jobs],
+      requisitions: prev.requisitions.map((r) =>
+        r.id === req.id ? { ...r, hasJobId: newJobId } : r,
+      ),
+    }));
+    setSelectedJobId(newJobId);
+    appendAudit(
+      'CREATE_JOB',
+      `Khởi tạo chiến dịch Job #${newJobId} từ Phiếu định biên #${req.id} (${req.title})`,
+    );
+  };
+
+  const handleUpdateJobConfig = (jobId: number, patch: Partial<JobItem>) => {
+    const target = store.jobs.find((j) => j.id === jobId);
+    if (!target) return;
+    const hasApplicants = store.candidates.some((c) => c.jobId === jobId);
+    if (
+      hasApplicants &&
+      patch.passScoreThreshold !== undefined &&
+      patch.passScoreThreshold !== target.passScoreThreshold
+    ) {
+      setViolation({
+        open: true,
+        code: 'JOB_CONFIG_LOCKED_APPLICANTS',
+        message: `Không thể thay đổi ngưỡng điểm vì vị trí "${target.title}" đã có ${store.candidates.filter((c) => c.jobId === jobId).length} ứng viên nộp hồ sơ. Cấu hình đã được khóa để đảm bảo công bằng đánh giá.`,
+        candidateName: target.title,
+        fromStageName: `${target.passScoreThreshold}`,
+        toStageName: `${patch.passScoreThreshold}`,
+      });
+      return;
+    }
+    if (patch.headcount !== undefined && patch.headcount < target.filledCount) {
+      setViolation({
+        open: true,
+        code: 'JOB_HEADCOUNT_BELOW_FILLED',
+        message: `Không thể giảm chỉ tiêu tuyển dụng (${patch.headcount}) xuống thấp hơn số lượng đã tuyển (${target.filledCount})!`,
+        candidateName: target.title,
+        fromStageName: `${target.filledCount} đã tuyển`,
+        toStageName: `Chỉ tiêu ${patch.headcount}`,
+      });
+      return;
+    }
+    if (patch.status === 'PUBLISHED') {
+      const sum = target.criteria.reduce((a, b) => a + b.weightPercent, 0);
+      if (target.criteria.length === 0 || sum !== 100) {
+        setViolation({
+          open: true,
+          code: 'JOB_CRITERIA_WEIGHT_INVALID',
+          message: `Chưa thể đăng tuyển vị trí vì tổng trọng số tiêu chí chưa bằng 100% (Hiện tại: ${sum}%). Vui lòng cấu hình lại bộ tiêu chí.`,
+          candidateName: target.title,
+          fromStageName: `${sum}%`,
+          toStageName: '100%',
+        });
+        return;
+      }
+      const req = store.requisitions.find((r) => r.id === target.requisitionId);
+      if (req && req.status !== 'APPROVED') {
+        setViolation({
+          open: true,
+          code: 'JOB_NOT_PUBLISHABLE',
+          message: `Không thể đăng tuyển vì yêu cầu định biên liên kết (#${req.id}) chưa được phê duyệt.`,
+          candidateName: target.title,
+          fromStageName: req.status,
+          toStageName: 'Đã duyệt',
+        });
+        return;
+      }
+    }
+
+    if (backendOnline && getAccessToken()) {
+      const syncTask =
+        patch.status === 'PUBLISHED'
+          ? atsApi.publishJob(jobId)
+          : patch.status === 'CLOSED'
+            ? atsApi.closeJob(jobId)
+            : atsApi.updateJob(jobId, {
+                ...(patch.title !== undefined ? { title: patch.title } : {}),
+                ...(patch.description !== undefined ? { description: patch.description } : {}),
+                ...(patch.requirements !== undefined ? { requirements: patch.requirements } : {}),
+                ...(patch.salaryRange !== undefined ? { salaryRange: patch.salaryRange } : {}),
+                ...(patch.passScoreThreshold !== undefined
+                  ? { passScoreThreshold: patch.passScoreThreshold }
+                  : {}),
+              });
+      void syncTask
+        .then(() => syncFromBackend())
+        .catch((err) => showBackendGuardError(err, target.title));
+    }
+
+    setStore((prev) => ({
+      ...prev,
+      jobs: prev.jobs.map((j) => (j.id === jobId ? { ...j, ...patch } : j)),
+    }));
+    appendAudit('UPDATE_JOB_CONFIG', `Cập nhật cấu hình Job #${jobId}`);
+  };
+
+  const handleSaveStages = (jobId: number, stages: StageDef[]) => {
+    const target = store.jobs.find((j) => j.id === jobId);
+    const hasApplicants = store.candidates.some((c) => c.jobId === jobId);
+    if (hasApplicants) {
+      setViolation({
+        open: true,
+        code: 'JOB_CONFIG_LOCKED_APPLICANTS',
+        message: `Không thể thay đổi cấu hình vòng tuyển dụng vì vị trí "${target?.title ?? jobId}" đã có ${store.candidates.filter((c) => c.jobId === jobId).length} ứng viên nộp hồ sơ. Cấu hình đã được khóa bảo vệ.`,
+        candidateName: target?.title ?? `Vị trí #${jobId}`,
+        fromStageName: 'Lưu cấu hình vòng',
+        toStageName: 'Bị khóa bảo vệ',
+      });
+      return;
+    }
+    const mandatoryCodes = ['APPLIED', 'INTERVIEW', 'OFFER', 'HIRED', 'REJECTED'];
+    const mandatoryDisabled = stages.find(
+      (s) => (s.mandatory || mandatoryCodes.includes(s.code)) && !s.enabled,
+    );
+    if (mandatoryDisabled) {
+      setViolation({
+        open: true,
+        code: 'STAGE_REQUIRED',
+        message: `Vòng "${mandatoryDisabled.name}" là vòng bắt buộc trong quy trình tuyển dụng, không được phép tắt.`,
+        candidateName: target?.title ?? selectedJob.title,
+        fromStageName: mandatoryDisabled.name,
+        toStageName: 'Đã tắt',
+      });
+      return;
+    }
+
+    if (backendOnline && getAccessToken()) {
+      void atsApi
+        .putJobStages(
+          jobId,
+          stages.map((s) => ({
+            stageCode: s.code,
+            enabled: s.enabled,
+            stageName: s.name,
+          })),
+        )
+        .then(() => syncFromBackend())
+        .catch((err) => showBackendGuardError(err, target?.title));
+    }
+
+    setStore((prev) => ({
+      ...prev,
+      jobs: prev.jobs.map((j) => (j.id === jobId ? { ...j, stages } : j)),
+    }));
+    appendAudit('UPDATE_STAGES', `Lưu cấu hình vòng tuyển dụng cho Job #${jobId}`);
+  };
+
+  const handleSaveCriteria = (jobId: number, criteriaList: CriterionDef[]) => {
+    const target = store.jobs.find((j) => j.id === jobId);
+    const hasApplicants = store.candidates.some((c) => c.jobId === jobId);
+    if (hasApplicants) {
+      setViolation({
+        open: true,
+        code: 'JOB_CONFIG_LOCKED_APPLICANTS',
+        message: `Không thể thay đổi bộ tiêu chí vì vị trí "${target?.title ?? jobId}" đã có ${store.candidates.filter((c) => c.jobId === jobId).length} ứng viên nộp hồ sơ. Toàn bộ tiêu chí đã được khóa bảo vệ.`,
+        candidateName: target?.title ?? `Vị trí #${jobId}`,
+        fromStageName: 'Lưu bộ tiêu chí',
+        toStageName: 'Bị khóa bảo vệ',
+      });
+      return;
+    }
+    if (!Array.isArray(criteriaList) || criteriaList.length === 0) {
+      setViolation({
+        open: true,
+        code: 'CRITERIA_INVALID',
+        message: 'Cần ít nhất 1 tiêu chí chấm điểm.',
+        candidateName: target?.title ?? `Vị trí #${jobId}`,
+      });
+      return;
+    }
+    const names = criteriaList.map((c) => c.name.trim().toLowerCase());
+    if (names.some((n) => !n)) {
+      setViolation({
+        open: true,
+        code: 'CRITERIA_INVALID',
+        message: 'Tên tiêu chí không được để trống.',
+        candidateName: target?.title ?? `Vị trí #${jobId}`,
+      });
+      return;
+    }
+    if (new Set(names).size !== names.length) {
+      setViolation({
+        open: true,
+        code: 'CRITERIA_INVALID',
+        message: 'Tên các tiêu chí chấm điểm trong cùng một vị trí không được trùng nhau.',
+        candidateName: target?.title ?? selectedJob.title,
+      });
+      return;
+    }
+    const outOfRange = criteriaList.find(
+      (c) => !Number.isInteger(c.weightPercent) || c.weightPercent < 1 || c.weightPercent > 100,
+    );
+    if (outOfRange) {
+      setViolation({
+        open: true,
+        code: 'CRITERIA_INVALID',
+        message: `Trọng số của tiêu chí "${outOfRange.name}" phải là số nguyên từ 1% đến 100%.`,
+        candidateName: target?.title ?? selectedJob.title,
+      });
+      return;
+    }
+    const sum = criteriaList.reduce((a, b) => a + b.weightPercent, 0);
+    if (sum !== 100) {
+      setViolation({
+        open: true,
+        code: 'CRITERIA_WEIGHT_SUM',
+        message: `Tổng trọng số các tiêu chí phải bằng đúng 100% (Hiện tại đang là ${sum}%). Dữ liệu tiêu chí cũ được giữ nguyên.`,
+        candidateName: target?.title ?? selectedJob.title,
+        fromStageName: `${sum}%`,
+        toStageName: '100%',
+      });
+      return;
+    }
+
+    if (backendOnline && getAccessToken()) {
+      void atsApi
+        .putJobCriteria(
+          jobId,
+          criteriaList.map((c) => ({
+            criteriaName: c.name.trim(),
+            weightPercent: c.weightPercent,
+            isKnockout: c.isKnockout,
+          })),
+        )
+        .then(() => syncFromBackend())
+        .catch((err) => showBackendGuardError(err, target?.title));
+    }
+
+    setStore((prev) => ({
+      ...prev,
+      jobs: prev.jobs.map((j) => (j.id === jobId ? { ...j, criteria: criteriaList } : j)),
+    }));
+    appendAudit(
+      'UPDATE_CRITERIA',
+      `Lưu bộ tiêu chí chấm điểm cho Job #${jobId} (Tổng = 100%)`,
+    );
   };
 
   // ============================================================================
@@ -1023,8 +1718,7 @@ export function App() {
                 <div>
                   <h2 className="text-xl font-extrabold text-slate-900">Đăng nhập Xác thực</h2>
                   <p className="mt-1 text-xs text-slate-500">
-                    Tài khoản được gán Role nào sẽ được điều hướng cố định vào đúng giao diện Portal
-                    của Role đó (S1.3, S1.5).
+                    Mỗi tài khoản sẽ được điều hướng đến không gian làm việc phù hợp với vai trò được phân quyền.
                   </p>
                 </div>
 
@@ -1238,6 +1932,29 @@ export function App() {
           </div>
 
           <div className="flex items-center gap-3">
+            {/* Trạng thái đồng bộ dữ liệu */}
+            <span
+              title={
+                backendOnline
+                  ? 'Hệ thống đang kết nối và đồng bộ dữ liệu trực tuyến'
+                  : 'Hệ thống đang vận hành ở chế độ lưu trữ nội bộ trên trình duyệt'
+              }
+              className={cn(
+                'hidden sm:inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 font-mono text-[10px] font-bold',
+                backendOnline
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                  : 'border-indigo-200 bg-indigo-50 text-indigo-700',
+              )}
+            >
+              <span
+                className={cn(
+                  'h-1.5 w-1.5 rounded-full',
+                  backendOnline ? 'bg-emerald-500 animate-pulse' : 'bg-indigo-500',
+                )}
+              />
+              {backendOnline ? 'Trực tuyến' : 'Nội bộ'}
+            </span>
+
             {/* System Email Outbox Button */}
             <button
               type="button"
@@ -1287,6 +2004,8 @@ export function App() {
                   onOpenCandidate360={(cid) => setCandidate360Id(cid)}
                   onTriggerViolation={(v) => setViolation({ open: true, ...v })}
                   appendAudit={appendAudit}
+                  backendOnline={Boolean(backendOnline)}
+                  onSyncBackend={() => syncFromBackend()}
                 />
               )}
 
@@ -1305,6 +2024,8 @@ export function App() {
                   onOpenCandidate360={(cid) => setCandidate360Id(cid)}
                   onTriggerViolation={(v) => setViolation({ open: true, ...v })}
                   appendAudit={appendAudit}
+                  backendOnline={Boolean(backendOnline)}
+                  onSyncBackend={() => syncFromBackend()}
                   selectedEvalCandidateId={selectedEvalCandidateId}
                   onSelectEvalCandidateId={setSelectedEvalCandidateId}
                   onUpdateSheetScore={handleUpdateSheetScore}
@@ -1326,267 +2047,12 @@ export function App() {
                   selectedJob={selectedJob}
                   jobApplicationsCount={jobCandidates.length}
                   onSelectJob={setSelectedJobId}
-                  onCreateRequisition={(title, headcount, salaryRange) => {
-                    if (!title.trim()) return;
-                    if (!Number.isInteger(headcount) || headcount <= 0) {
-                      setViolation({
-                        open: true,
-                        code: 'REQ_INVALID_HEADCOUNT',
-                        message: 'Số lượng cần tuyển (headcount) phải là số nguyên lớn hơn 0 (S2.3).',
-                        candidateName: title,
-                        fromStageName: 'Tạo Requisition',
-                        toStageName: `headcount = ${headcount}`,
-                      });
-                      return;
-                    }
-                    const newReq: RequisitionItem = {
-                      id: Date.now(),
-                      title: title.trim(),
-                      department: currentUser.department,
-                      requestedBy: currentUser.fullName,
-                      headcount,
-                      filledCount: 0,
-                      salaryRange,
-                      status: 'PENDING',
-                      hasJobId: null,
-                      createdAt: nowFormatted().slice(0, 10),
-                    };
-                    setStore((prev) => ({
-                      ...prev,
-                      requisitions: [newReq, ...prev.requisitions],
-                    }));
-                    appendAudit(
-                      'CREATE_REQUISITION',
-                      `Tạo Requisition "${newReq.title}" (headcount = ${headcount})`,
-                    );
-                  }}
-                  onDecideRequisition={(reqId, decision) => {
-                    setStore((prev) => ({
-                      ...prev,
-                      requisitions: prev.requisitions.map((r) =>
-                        r.id === reqId ? { ...r, status: decision } : r,
-                      ),
-                    }));
-                    appendAudit('DECIDE_REQUISITION', `HR cập nhật Requisition #${reqId} → ${decision}`);
-                  }}
-                  onCreateJobFromReq={(req) => {
-                    if (req.status !== 'APPROVED') {
-                      setViolation({
-                        open: true,
-                        code: 'REQ_NOT_APPROVED',
-                        message: 'Yêu cầu tuyển dụng phải được duyệt (APPROVED) trước khi tạo Job (S2.5).',
-                      });
-                      return;
-                    }
-                    if (req.hasJobId || store.jobs.some((j) => j.requisitionId === req.id)) {
-                      setViolation({
-                        open: true,
-                        code: 'REQ_ALREADY_HAS_JOB',
-                        message: 'Yêu cầu tuyển dụng này đã liên kết với một Job đang chạy (quan hệ 1–1 theo S2.5, D14). Không thể tạo thêm Job thứ hai!',
-                        candidateName: req.title,
-                        fromStageName: 'Requisition 1-1',
-                        toStageName: 'Duplicate Job Rejected',
-                      });
-                      return;
-                    }
-                    const newJobId = Date.now();
-                    const newJob: JobItem = {
-                      id: newJobId,
-                      requisitionId: req.id,
-                      title: req.title,
-                      department: req.department,
-                      description: `Chiến dịch tuyển dụng vị trí ${req.title} cho phòng ${req.department}.`,
-                      requirements: '• Đáp ứng tiêu chuẩn kỹ thuật chuyên môn và văn hóa đội ngũ.',
-                      salaryRange: req.salaryRange,
-                      status: 'DRAFT',
-                      headcount: req.headcount,
-                      filledCount: 0,
-                      passScoreThreshold: 3.5,
-                      stages: DEFAULT_STAGES_TEMPLATE.map((s) => ({ ...s })),
-                      criteria: [
-                        { id: 1, name: 'Năng lực Chuyên môn Cốt lõi', weightPercent: 50, isKnockout: true },
-                        { id: 2, name: 'Giải quyết Vấn đề Thực tế', weightPercent: 30, isKnockout: false },
-                        { id: 3, name: 'Giao tiếp & Phối hợp Đội ngũ', weightPercent: 20, isKnockout: false },
-                      ],
-                      createdAt: nowFormatted().slice(0, 10),
-                    };
-                    setStore((prev) => ({
-                      ...prev,
-                      jobs: [newJob, ...prev.jobs],
-                      requisitions: prev.requisitions.map((r) =>
-                        r.id === req.id ? { ...r, hasJobId: newJobId } : r,
-                      ),
-                    }));
-                    setSelectedJobId(newJobId);
-                    appendAudit('CREATE_JOB', `Khởi tạo Job #${newJobId} (${newJob.title}) ở trạng thái DRAFT`);
-                  }}
-                  onUpdateJobConfig={(jobId, patch) => {
-                    const target = store.jobs.find((j) => j.id === jobId);
-                    if (!target) return;
-                    const hasApplicants = store.candidates.some((c) => c.jobId === jobId);
-                    if (hasApplicants && patch.passScoreThreshold !== undefined && patch.passScoreThreshold !== target.passScoreThreshold) {
-                      setViolation({
-                        open: true,
-                        code: 'JOB_CONFIG_LOCKED_APPLICANTS',
-                        message: `Không thể thay đổi ngưỡng điểm vì Job "${target.title}" đã có ${store.candidates.filter(c => c.jobId === jobId).length} ứng viên nộp hồ sơ (S2.7, FR-202). Cấu hình đã bị khóa bảo vệ!`,
-                        candidateName: target.title,
-                        fromStageName: `${target.passScoreThreshold}`,
-                        toStageName: `${patch.passScoreThreshold}`,
-                      });
-                      return;
-                    }
-                    if (patch.headcount !== undefined && patch.headcount < target.filledCount) {
-                      setViolation({
-                        open: true,
-                        code: 'JOB_HEADCOUNT_BELOW_FILLED',
-                        message: `Không thể giảm chỉ tiêu tuyển dụng (${patch.headcount}) xuống thấp hơn số lượng đã tuyển (${target.filledCount})!`,
-                        candidateName: target.title,
-                        fromStageName: `${target.filledCount} đã tuyển`,
-                        toStageName: `Chỉ tiêu ${patch.headcount}`,
-                      });
-                      return;
-                    }
-                    if (patch.status === 'PUBLISHED') {
-                      const sum = target.criteria.reduce((a, b) => a + b.weightPercent, 0);
-                      if (target.criteria.length === 0 || sum !== 100) {
-                        setViolation({
-                          open: true,
-                          code: 'JOB_NOT_PUBLISHABLE',
-                          message: `Không thể đăng tuyển Job khi tổng trọng số tiêu chí chưa bằng 100% (Hiện tại: ${sum}% — S2.11).`,
-                          candidateName: target.title,
-                          fromStageName: 'DRAFT',
-                          toStageName: 'PUBLISHED',
-                        });
-                        return;
-                      }
-                      const req = store.requisitions.find((r) => r.id === target.requisitionId);
-                      if (req && req.status !== 'APPROVED') {
-                        setViolation({
-                          open: true,
-                          code: 'JOB_NOT_PUBLISHABLE',
-                          message: `Không thể xuất bản Job vì yêu cầu định biên liên kết (#${req.id}) chưa ở trạng thái ĐÃ DUYỆT (APPROVED — S2.11).`,
-                          candidateName: target.title,
-                          fromStageName: req.status,
-                          toStageName: 'APPROVED',
-                        });
-                        return;
-                      }
-                    }
-                    setStore((prev) => ({
-                      ...prev,
-                      jobs: prev.jobs.map((j) => (j.id === jobId ? { ...j, ...patch } : j)),
-                    }));
-                    appendAudit('UPDATE_JOB', `Cập nhật cấu hình Job #${jobId}`);
-                  }}
-                  onSaveStages={(jobId, stages) => {
-                    const target = store.jobs.find((j) => j.id === jobId);
-                    const hasApplicants = store.candidates.some((c) => c.jobId === jobId);
-                    if (hasApplicants) {
-                      setViolation({
-                        open: true,
-                        code: 'JOB_CONFIG_LOCKED_APPLICANTS',
-                        message: `Không thể thay đổi cấu hình vòng tuyển dụng vì Job "${target?.title ?? jobId}" đã có ${store.candidates.filter(c => c.jobId === jobId).length} ứng viên nộp hồ sơ (S2.7, FR-202). Cấu hình đã bị khóa bảo vệ!`,
-                        candidateName: target?.title ?? `Job #${jobId}`,
-                        fromStageName: 'Lưu cấu hình vòng',
-                        toStageName: 'Bị khóa bảo vệ',
-                      });
-                      return;
-                    }
-                    const mandatoryDisabled = stages.find((s) => s.mandatory && !s.enabled);
-                    if (mandatoryDisabled) {
-                      setViolation({
-                        open: true,
-                        code: 'STAGE_REQUIRED',
-                        message: `Vòng "${mandatoryDisabled.name}" (${mandatoryDisabled.code}) là vòng bắt buộc, không được phép tắt (S2.6, D07).`,
-                        candidateName: target?.title ?? selectedJob.title,
-                        fromStageName: mandatoryDisabled.code,
-                        toStageName: 'DISABLED',
-                      });
-                      return;
-                    }
-                    setStore((prev) => ({
-                      ...prev,
-                      jobs: prev.jobs.map((j) => (j.id === jobId ? { ...j, stages } : j)),
-                    }));
-                    appendAudit('UPDATE_STAGES', `Lưu cấu hình vòng tuyển dụng cho Job #${jobId}`);
-                  }}
-                  onSaveCriteria={(jobId, criteriaList) => {
-                    const target = store.jobs.find((j) => j.id === jobId);
-                    const hasApplicants = store.candidates.some((c) => c.jobId === jobId);
-                    if (hasApplicants) {
-                      setViolation({
-                        open: true,
-                        code: 'JOB_CONFIG_LOCKED_APPLICANTS',
-                        message: `Không thể thay đổi Barem tiêu chí vì Job "${target?.title ?? jobId}" đã có ${store.candidates.filter(c => c.jobId === jobId).length} ứng viên nộp hồ sơ (S2.7). Toàn bộ tiêu chí đã bị khóa bảo vệ!`,
-                        candidateName: target?.title ?? `Job #${jobId}`,
-                        fromStageName: 'Lưu Barem tiêu chí',
-                        toStageName: 'Bị khóa bảo vệ',
-                      });
-                      return;
-                    }
-                    if (!Array.isArray(criteriaList) || criteriaList.length === 0) {
-                      setViolation({
-                        open: true,
-                        code: 'CRITERIA_INVALID',
-                        message: 'Cần ít nhất 1 tiêu chí chấm điểm (S2.8).',
-                        candidateName: target?.title ?? `Job #${jobId}`,
-                      });
-                      return;
-                    }
-                    const names = criteriaList.map((c) => c.name.trim().toLowerCase());
-                    if (names.some((n) => !n)) {
-                      setViolation({
-                        open: true,
-                        code: 'CRITERIA_INVALID',
-                        message: 'Tên tiêu chí không được để trống (S2.10).',
-                        candidateName: target?.title ?? `Job #${jobId}`,
-                      });
-                      return;
-                    }
-                    if (new Set(names).size !== names.length) {
-                      setViolation({
-                        open: true,
-                        code: 'CRITERIA_INVALID',
-                        message: 'Tên các tiêu chí chấm điểm trong cùng một Job không được trùng nhau (S2.10).',
-                        candidateName: target?.title ?? selectedJob.title,
-                      });
-                      return;
-                    }
-                    const outOfRange = criteriaList.find(
-                      (c) => !Number.isInteger(c.weightPercent) || c.weightPercent < 1 || c.weightPercent > 100,
-                    );
-                    if (outOfRange) {
-                      setViolation({
-                        open: true,
-                        code: 'CRITERIA_INVALID',
-                        message: `Trọng số của tiêu chí "${outOfRange.name}" phải là số nguyên từ 1% đến 100% (S2.10).`,
-                        candidateName: target?.title ?? selectedJob.title,
-                      });
-                      return;
-                    }
-                    const sum = criteriaList.reduce((a, b) => a + b.weightPercent, 0);
-                    if (sum !== 100) {
-                      setViolation({
-                        open: true,
-                        code: 'CRITERIA_WEIGHT_SUM',
-                        message: `Tổng trọng số các tiêu chí phải bằng đúng 100% (Hiện tại đang là ${sum}% — S2.8). Dữ liệu tiêu chí cũ được giữ nguyên!`,
-                        candidateName: target?.title ?? selectedJob.title,
-                        fromStageName: `${sum}%`,
-                        toStageName: '100%',
-                      });
-                      return;
-                    }
-                    setStore((prev) => ({
-                      ...prev,
-                      jobs: prev.jobs.map((j) =>
-                        j.id === jobId ? { ...j, criteria: criteriaList } : j,
-                      ),
-                    }));
-                    appendAudit(
-                      'UPDATE_CRITERIA',
-                      `Lưu bộ tiêu chí chấm điểm cho Job #${jobId} (Tổng = 100%)`,
-                    );
-                  }}
+                  onCreateRequisition={handleCreateRequisition}
+                  onDecideRequisition={handleDecideRequisition}
+                  onCreateJobFromReq={handleCreateJobFromReq}
+                  onUpdateJobConfig={handleUpdateJobConfig}
+                  onSaveStages={handleSaveStages}
+                  onSaveCriteria={handleSaveCriteria}
                 />
               )}
 
@@ -1612,275 +2078,12 @@ export function App() {
                     setCalibrationTargetId(id);
                     setCalibrationInput('');
                   }}
-                  onCreateRequisition={(title, headcount, salaryRange) => {
-                    if (!title.trim()) return;
-                    if (!Number.isInteger(headcount) || headcount <= 0) {
-                      setViolation({
-                        open: true,
-                        code: 'REQ_INVALID_HEADCOUNT',
-                        message:
-                          'Số lượng cần tuyển (headcount) phải là số nguyên lớn hơn 0 (S2.3).',
-                        candidateName: title,
-                        fromStageName: 'Tạo Requisition',
-                        toStageName: `headcount = ${headcount}`,
-                      });
-                      return;
-                    }
-                    const newReq: RequisitionItem = {
-                      id: Date.now(),
-                      title: title.trim(),
-                      department: currentUser.department || 'Engineering',
-                      requestedBy: currentUser.fullName,
-                      headcount,
-                      filledCount: 0,
-                      salaryRange: salaryRange || 'Thỏa thuận',
-                      status: 'PENDING',
-                      createdAt: nowFormatted().slice(0, 10),
-                    };
-                    setStore((prev) => ({
-                      ...prev,
-                      requisitions: [newReq, ...prev.requisitions],
-                    }));
-                    appendAudit(
-                      'CREATE_REQUISITION',
-                      `${currentUser.fullName} tạo phiếu yêu cầu định biên: ${title} (${headcount} người)`,
-                    );
-                  }}
-                  onDecideRequisition={(reqId, decision) => {
-                    const req = store.requisitions.find((r) => r.id === reqId);
-                    if (!req) return;
-                    setStore((prev) => ({
-                      ...prev,
-                      requisitions: prev.requisitions.map((r) =>
-                        r.id === reqId ? { ...r, status: decision } : r,
-                      ),
-                    }));
-                    appendAudit(
-                      'DECIDE_REQUISITION',
-                      `HR ${currentUser.fullName} ${decision === 'APPROVED' ? 'phê duyệt' : 'từ chối'} phiếu định biên #${reqId} (${req.title})`,
-                    );
-                  }}
-                  onCreateJobFromReq={(req) => {
-                    if (req.status !== 'APPROVED') return;
-                    if (req.hasJobId || store.jobs.some((j) => j.requisitionId === req.id)) {
-                      setViolation({
-                        open: true,
-                        code: 'REQ_ALREADY_HAS_JOB',
-                        message:
-                          'Yêu cầu tuyển dụng này đã liên kết với một Job đang chạy (quan hệ 1–1 theo S2.5, D14). Không thể tạo thêm Job thứ hai!',
-                        candidateName: req.title,
-                        fromStageName: 'Requisition 1-1',
-                        toStageName: 'Duplicate Job Rejected',
-                      });
-                      return;
-                    }
-                    const newJobId = Date.now();
-                    const newJob: JobItem = {
-                      id: newJobId,
-                      requisitionId: req.id,
-                      title: req.title,
-                      department: req.department,
-                      description: `Chiến dịch tuyển dụng vị trí ${req.title} cho phòng ${req.department}.`,
-                      requirements: '• Đáp ứng tiêu chuẩn kỹ thuật chuyên môn và văn hóa đội ngũ.',
-                      salaryRange: req.salaryRange,
-                      status: 'DRAFT',
-                      headcount: req.headcount,
-                      filledCount: 0,
-                      passScoreThreshold: 3.5,
-                      stages: DEFAULT_STAGES_TEMPLATE.map((s) => ({ ...s })),
-                      criteria: [
-                        { id: 1, name: 'Kiến thức chuyên môn cốt lõi', weightPercent: 40, isKnockout: true },
-                        { id: 2, name: 'Kinh nghiệm thực chiến & Kiến trúc', weightPercent: 30, isKnockout: false },
-                        { id: 3, name: 'Tư duy giải quyết vấn đề & Phản biện', weightPercent: 20, isKnockout: false },
-                        { id: 4, name: 'Văn hóa & Kỹ năng giao tiếp', weightPercent: 10, isKnockout: false },
-                      ],
-                      createdAt: nowFormatted().slice(0, 10),
-                    };
-                    setStore((prev) => ({
-                      ...prev,
-                      jobs: [newJob, ...prev.jobs],
-                    }));
-                    setSelectedJobId(newJobId);
-                    appendAudit(
-                      'CREATE_JOB',
-                      `Khởi tạo chiến dịch Job #${newJobId} từ Phiếu định biên #${req.id} (${req.title})`,
-                    );
-                  }}
-                  onUpdateJobConfig={(jobId, patch) => {
-                    const target = store.jobs.find((j) => j.id === jobId);
-                    if (!target) return;
-                    const hasApplicants = store.candidates.some((c) => c.jobId === jobId);
-                    if (
-                      hasApplicants &&
-                      patch.passScoreThreshold !== undefined &&
-                      patch.passScoreThreshold !== target.passScoreThreshold
-                    ) {
-                      setViolation({
-                        open: true,
-                        code: 'JOB_CONFIG_LOCKED_APPLICANTS',
-                        message: `Không thể thay đổi ngưỡng điểm vì Job "${target.title}" đã có ${store.candidates.filter((c) => c.jobId === jobId).length} ứng viên nộp hồ sơ (S2.7, FR-202). Cấu hình đã bị khóa bảo vệ!`,
-                        candidateName: target.title,
-                        fromStageName: `${target.passScoreThreshold}`,
-                        toStageName: `${patch.passScoreThreshold}`,
-                      });
-                      return;
-                    }
-                    if (patch.headcount !== undefined && patch.headcount < target.filledCount) {
-                      setViolation({
-                        open: true,
-                        code: 'JOB_HEADCOUNT_BELOW_FILLED',
-                        message: `Không thể giảm chỉ tiêu tuyển dụng (${patch.headcount}) xuống thấp hơn số lượng đã tuyển (${target.filledCount})!`,
-                        candidateName: target.title,
-                        fromStageName: `${target.filledCount} đã tuyển`,
-                        toStageName: `Chỉ tiêu ${patch.headcount}`,
-                      });
-                      return;
-                    }
-                    if (patch.status === 'PUBLISHED') {
-                      const sum = target.criteria.reduce((a, b) => a + b.weightPercent, 0);
-                      if (target.criteria.length === 0 || sum !== 100) {
-                        setViolation({
-                          open: true,
-                          code: 'JOB_CRITERIA_WEIGHT_INVALID',
-                          message: `Chưa thể xuất bản Job vì tổng trọng số tiêu chí chưa bằng 100% (Hiện tại: ${sum}% — S2.8). Vui lòng cấu hình lại Barem!`,
-                          candidateName: target.title,
-                          fromStageName: `${sum}%`,
-                          toStageName: '100%',
-                        });
-                        return;
-                      }
-                      const req = store.requisitions.find((r) => r.id === target.requisitionId);
-                      if (req && req.status !== 'APPROVED') {
-                        setViolation({
-                          open: true,
-                          code: 'JOB_NOT_PUBLISHABLE',
-                          message: `Không thể xuất bản Job vì yêu cầu định biên liên kết (#${req.id}) chưa ở trạng thái ĐÃ DUYỆT (APPROVED — S2.11).`,
-                          candidateName: target.title,
-                          fromStageName: req.status,
-                          toStageName: 'APPROVED',
-                        });
-                        return;
-                      }
-                    }
-                    setStore((prev) => ({
-                      ...prev,
-                      jobs: prev.jobs.map((j) => (j.id === jobId ? { ...j, ...patch } : j)),
-                    }));
-                    appendAudit('UPDATE_JOB_CONFIG', `Cập nhật cấu hình Job #${jobId}`);
-                  }}
-                  onSaveStages={(jobId, stages) => {
-                    const target = store.jobs.find((j) => j.id === jobId);
-                    const hasApplicants = store.candidates.some((c) => c.jobId === jobId);
-                    if (hasApplicants) {
-                      setViolation({
-                        open: true,
-                        code: 'JOB_CONFIG_LOCKED_APPLICANTS',
-                        message: `Không thể thay đổi cấu hình vòng tuyển dụng vì Job "${target?.title ?? jobId}" đã có ${store.candidates.filter((c) => c.jobId === jobId).length} ứng viên nộp hồ sơ (S2.7). Vui lòng giữ nguyên quy trình!`,
-                        candidateName: target?.title ?? `Job #${jobId}`,
-                        fromStageName: 'Chỉnh sửa Pipeline',
-                        toStageName: 'Bị khóa bảo vệ',
-                      });
-                      return;
-                    }
-                    const mandatoryCodes = ['APPLIED', 'INTERVIEW', 'OFFER', 'HIRED', 'REJECTED'];
-                    const mandatoryDisabled = stages.find(
-                      (s) => mandatoryCodes.includes(s.code) && !s.enabled,
-                    );
-                    if (mandatoryDisabled) {
-                      setViolation({
-                        open: true,
-                        code: 'STAGE_REQUIRED',
-                        message: `Vòng "${mandatoryDisabled.name}" (${mandatoryDisabled.code}) là vòng bắt buộc, không được phép tắt (S2.6, D07).`,
-                        candidateName: target?.title ?? selectedJob.title,
-                        fromStageName: mandatoryDisabled.code,
-                        toStageName: 'DISABLED',
-                      });
-                      return;
-                    }
-                    setStore((prev) => ({
-                      ...prev,
-                      jobs: prev.jobs.map((j) => (j.id === jobId ? { ...j, stages } : j)),
-                    }));
-                    appendAudit('UPDATE_STAGES', `Cập nhật các vòng pipeline của Job #${jobId}`);
-                  }}
-                  onSaveCriteria={(jobId, criteriaList) => {
-                    const target = store.jobs.find((j) => j.id === jobId);
-                    const hasApplicants = store.candidates.some((c) => c.jobId === jobId);
-                    if (hasApplicants) {
-                      setViolation({
-                        open: true,
-                        code: 'JOB_CONFIG_LOCKED_APPLICANTS',
-                        message: `Không thể thay đổi Barem tiêu chí vì Job "${target?.title ?? jobId}" đã có ${store.candidates.filter((c) => c.jobId === jobId).length} ứng viên nộp hồ sơ (S2.7). Toàn bộ tiêu chí đã bị khóa bảo vệ!`,
-                        candidateName: target?.title ?? `Job #${jobId}`,
-                        fromStageName: 'Lưu Barem tiêu chí',
-                        toStageName: 'Bị khóa bảo vệ',
-                      });
-                      return;
-                    }
-                    if (!Array.isArray(criteriaList) || criteriaList.length === 0) {
-                      setViolation({
-                        open: true,
-                        code: 'CRITERIA_INVALID',
-                        message: 'Cần ít nhất 1 tiêu chí chấm điểm (S2.8).',
-                        candidateName: target?.title ?? `Job #${jobId}`,
-                      });
-                      return;
-                    }
-                    const names = criteriaList.map((c) => c.name.trim().toLowerCase());
-                    if (names.some((n) => !n)) {
-                      setViolation({
-                        open: true,
-                        code: 'CRITERIA_INVALID',
-                        message: 'Tên tiêu chí không được để trống (S2.10).',
-                        candidateName: target?.title ?? `Job #${jobId}`,
-                      });
-                      return;
-                    }
-                    if (new Set(names).size !== names.length) {
-                      setViolation({
-                        open: true,
-                        code: 'CRITERIA_INVALID',
-                        message: 'Tên các tiêu chí chấm điểm trong cùng một Job không được trùng nhau (S2.10).',
-                        candidateName: target?.title ?? selectedJob.title,
-                      });
-                      return;
-                    }
-                    const outOfRange = criteriaList.find(
-                      (c) =>
-                        !Number.isInteger(c.weightPercent) ||
-                        c.weightPercent < 1 ||
-                        c.weightPercent > 100,
-                    );
-                    if (outOfRange) {
-                      setViolation({
-                        open: true,
-                        code: 'CRITERIA_INVALID',
-                        message: `Trọng số của tiêu chí "${outOfRange.name}" phải là số nguyên từ 1% đến 100% (S2.10).`,
-                        candidateName: target?.title ?? selectedJob.title,
-                      });
-                      return;
-                    }
-                    const sum = criteriaList.reduce((a, b) => a + b.weightPercent, 0);
-                    if (sum !== 100) {
-                      setViolation({
-                        open: true,
-                        code: 'CRITERIA_WEIGHT_SUM',
-                        message: `Tổng trọng số các tiêu chí phải bằng đúng 100% (Hiện tại đang là ${sum}% — S2.8). Dữ liệu tiêu chí cũ được giữ nguyên!`,
-                        candidateName: target?.title ?? selectedJob.title,
-                        fromStageName: `${sum}%`,
-                        toStageName: '100%',
-                      });
-                      return;
-                    }
-                    setStore((prev) => ({
-                      ...prev,
-                      jobs: prev.jobs.map((j) => (j.id === jobId ? { ...j, criteria: criteriaList } : j)),
-                    }));
-                    appendAudit(
-                      'UPDATE_CRITERIA',
-                      `Lưu bộ tiêu chí chấm điểm cho Job #${jobId} (Tổng = 100%)`,
-                    );
-                  }}
+                  onCreateRequisition={handleCreateRequisition}
+                  onDecideRequisition={handleDecideRequisition}
+                  onCreateJobFromReq={handleCreateJobFromReq}
+                  onUpdateJobConfig={handleUpdateJobConfig}
+                  onSaveStages={handleSaveStages}
+                  onSaveCriteria={handleSaveCriteria}
                   selectedEvalCandidateId={selectedEvalCandidateId}
                   onSelectEvalCandidateId={setSelectedEvalCandidateId}
                   onUpdateSheetScore={handleUpdateSheetScore}
@@ -1920,11 +2123,10 @@ export function App() {
                   <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
                     <div>
                       <h2 className="text-base font-bold text-slate-900">
-                        Bảng So Sánh Xếp Hạng & Họp Calibration (Δ_i ≥ 2.0 — S4.16–S4.19)
+                        Bảng So Sánh Xếp Hạng &amp; Hiệu Chuẩn Điểm Hội Đồng
                       </h2>
                       <p className="text-xs text-slate-500">
-                        Xếp hạng ứng viên theo điểm tổng $S$ giảm dần. Tô vàng ô có $\Delta_i \ge
-                        2.0$, tô đỏ Điểm liệt, và ẩn điểm các đơn chưa chấm đủ (Blind Lock).
+                        Xếp hạng ứng viên theo điểm tổng hợp giảm dần. Đánh dấu nổi bật hồ sơ có độ lệch điểm lớn, cảnh báo tiêu chí bắt buộc và bảo mật điểm khi hội đồng chưa chấm đủ.
                       </p>
                     </div>
 
@@ -1952,8 +2154,8 @@ export function App() {
                               {c.name} ({c.weightPercent}%)
                             </th>
                           ))}
-                          <th className="px-3.5 py-3 text-right">Điểm S</th>
-                          <th className="px-3.5 py-3 text-right">Calibration</th>
+                          <th className="px-3.5 py-3 text-right">Điểm tổng hợp</th>
+                          <th className="px-3.5 py-3 text-right">Hiệu chuẩn</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
@@ -2026,7 +2228,7 @@ export function App() {
                                       title={cand.calibrationNote || ''}
                                       className="rounded-md bg-emerald-100 px-2 py-1 text-[11px] font-bold text-emerald-800"
                                     >
-                                      ✓ Đã Calibration
+                                      ✓ Đã hiệu chuẩn
                                     </span>
                                   ) : (
                                     <button
@@ -2037,7 +2239,7 @@ export function App() {
                                       }}
                                       className="cursor-pointer rounded-lg bg-amber-500 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-amber-600"
                                     >
-                                      Ghi biên bản Calibration
+                                      Ghi biên bản hiệu chuẩn
                                     </button>
                                   )
                                 ) : (
@@ -2056,96 +2258,13 @@ export function App() {
                   ANALYTICS DASHBOARD (hr-analytics)
                  ================================================================= */}
               {currentUser.role !== 'HR' && activeSection === 'hr-analytics' && (
-                <div className="space-y-5">
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                    {[
-                      {
-                        label: 'Tổng hồ sơ ứng tuyển (Job hiện tại)',
-                        value: `${jobCandidates.length} hồ sơ`,
-                        sub: 'Quét trùng tự động theo Email & SĐT (D09)',
-                        color: 'text-blue-600',
-                      },
-                      {
-                        label: 'Average Time-to-Hire (S5.11)',
-                        value: '14.5 ngày',
-                        sub: 'Tính từ applied_at → log HIRED',
-                        color: 'text-emerald-600',
-                      },
-                      {
-                        label: 'Tiến độ Định biên',
-                        value: `${selectedJob.filledCount} / ${selectedJob.headcount}`,
-                        sub:
-                          selectedJob.status === 'CLOSED'
-                            ? 'Đã tự động đóng Job (D13)'
-                            : 'Đang mở nhận hồ sơ',
-                        color: 'text-slate-900',
-                      },
-                      {
-                        label: 'Email Tự Động Đã Gửi',
-                        value: `${store.emailOutbox.length} email`,
-                        sub: 'Kèm lịch .ics chuẩn RFC 5545',
-                        color: 'text-indigo-600',
-                      },
-                    ].map((kpi) => (
-                      <div
-                        key={kpi.label}
-                        className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs"
-                      >
-                        <p className="text-xs font-semibold text-slate-500">{kpi.label}</p>
-                        <p
-                          className={cn(
-                            'mt-1.5 font-mono text-2xl font-extrabold tabular-nums',
-                            kpi.color,
-                          )}
-                        >
-                          {kpi.value}
-                        </p>
-                        <p className="mt-1 text-[11px] text-slate-400">{kpi.sub}</p>
-                      </div>
-                    ))}
-                  </div>
-
-                  <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-                    <h2 className="text-base font-bold text-slate-900">
-                      Biểu Đồ Phễu Chuyển Đổi Lũy Kế (Historical Conversion Funnel — D17, S5.10)
-                    </h2>
-                    <p className="text-xs text-slate-500">
-                      Tính toán trực tiếp từ <code>application_logs</code>: đếm số DISTINCT ứng viên
-                      đã từng bước vào mỗi vòng của <strong>{selectedJob.title}</strong>.
-                    </p>
-                    <div className="mt-4 space-y-3">
-                      {selectedJob.stages
-                        .filter((s) => s.enabled && s.code !== 'REJECTED')
-                        .map((st) => {
-                          const reachedCount = jobCandidates.filter((c) =>
-                            c.logs.some((l) => l.toStageCode === st.code),
-                          ).length;
-                          const total = Math.max(1, jobCandidates.length);
-                          const pct = Math.round((reachedCount / total) * 1000) / 10;
-                          return (
-                            <div key={st.code} className="space-y-1">
-                              <div className="flex justify-between text-xs">
-                                <span className="font-semibold text-slate-800">
-                                  {st.order}. {st.name} ({st.code})
-                                </span>
-                                <span className="font-mono font-bold text-slate-700 tabular-nums">
-                                  {reachedCount} ứng viên ({pct}%)
-                                </span>
-                              </div>
-                              <div className="h-3 w-full overflow-hidden rounded-full bg-slate-100">
-                                <motion.div
-                                  initial={{ width: 0 }}
-                                  animate={{ width: `${pct}%` }}
-                                  transition={{ type: 'spring', stiffness: 200, damping: 26 }}
-                                  className="h-full rounded-full bg-blue-600"
-                                />
-                              </div>
-                            </div>
-                          );
-                        })}
-                    </div>
-                  </div>
-                </div>
+                <AnalyticsDashboard
+                  jobs={store.jobs}
+                  selectedJob={selectedJob}
+                  candidates={store.candidates}
+                  emailOutbox={store.emailOutbox}
+                  onSelectJobId={setSelectedJobId}
+                />
               )}
 
               {/* =================================================================
@@ -2157,6 +2276,15 @@ export function App() {
                   currentUser={currentUser}
                   jobs={store.jobs}
                   candidates={store.candidates}
+                  backendOnline={Boolean(backendOnline)}
+                  onLookupTrackingToken={async (token) => {
+                    if (!backendOnline) return null;
+                    try {
+                      return await atsApi.trackByToken(token.trim());
+                    } catch {
+                      return null;
+                    }
+                  }}
                   onSelectSection={setActiveSection}
                   onTriggerGuard={(code, message, jobTitle) => {
                     setViolation({
@@ -2168,7 +2296,7 @@ export function App() {
                       toStageName: jobTitle,
                     });
                   }}
-                  onApplyJob={({
+                  onApplyJob={async ({
                     jobId,
                     fullName,
                     email,
@@ -2176,6 +2304,7 @@ export function App() {
                     experience,
                     resumeFileName,
                     resumeDataUrl,
+                    resumeFile,
                   }) => {
                     const normEmail = normalizeEmailInput(email);
                     const normPhone = normalizePhoneInput(phone);
@@ -2184,42 +2313,67 @@ export function App() {
                       setViolation({
                         open: true,
                         code: 'APPLY_JOB_NOT_OPEN',
-                        message: 'Vị trí tuyển dụng này hiện không mở nhận hồ sơ (S3.3).',
+                        message: 'Vị trí tuyển dụng này hiện chưa mở nhận hồ sơ.',
                       });
                       return null;
                     }
 
-                    // S3.6: Kiểm tra nộp trùng cùng Job
-                    const dupSameJob = store.candidates.find(
-                      (c) =>
-                        c.jobId === jobId &&
-                        (normalizeEmailInput(c.email) === normEmail ||
-                          (normPhone && normalizePhoneInput(c.phone) === normPhone)),
-                    );
-                    if (dupSameJob) {
-                      setViolation({
-                        open: true,
-                        code: 'APPLY_DUPLICATE_JOB',
-                        message: `Bạn đã nộp hồ sơ cho vị trí "${targetJob.title}" trước đó (S3.6 — HTTP 409).`,
-                        candidateName: fullName,
-                        fromStageName: 'Apply',
-                        toStageName: targetJob.title,
-                      });
-                      return null;
+                    let resolvedAppId = Date.now();
+                    let resolvedToken = `trk-${Date.now().toString(16)}`;
+                    let isReturning = false;
+
+                    if (backendOnline) {
+                      try {
+                        const fd = new FormData();
+                        fd.append('fullName', fullName.trim());
+                        fd.append('email', normEmail);
+                        if (normPhone) fd.append('phone', normPhone);
+                        if (resumeFile) {
+                          fd.append('resume', resumeFile);
+                        } else if (resumeFileName) {
+                          fd.append('resumeUrl', `/uploads/${resumeFileName}`);
+                        }
+                        const res = await atsApi.applyToJob(jobId, fd);
+                        if (res?.trackingToken) {
+                          resolvedToken = String(res.trackingToken);
+                          resolvedAppId = Number(res.applicationId ?? resolvedAppId);
+                          isReturning = Boolean(res.isDuplicateCandidate);
+                        }
+                      } catch (err) {
+                        showBackendGuardError(err, fullName);
+                        return null;
+                      }
+                    } else {
+                      // Kiểm tra nộp trùng cùng Job trên store nội bộ
+                      const dupSameJob = store.candidates.find(
+                        (c) =>
+                          c.jobId === jobId &&
+                          (normalizeEmailInput(c.email) === normEmail ||
+                            (normPhone && normalizePhoneInput(c.phone) === normPhone)),
+                      );
+                      if (dupSameJob) {
+                        setViolation({
+                          open: true,
+                          code: 'APPLY_DUPLICATE_JOB',
+                          message: `Bạn đã nộp hồ sơ cho vị trí "${targetJob.title}" trước đó.`,
+                          candidateName: fullName,
+                          fromStageName: 'Nộp hồ sơ',
+                          toStageName: targetJob.title,
+                        });
+                        return null;
+                      }
+
+                      const previousApps = store.candidates.filter(
+                        (c) =>
+                          normalizeEmailInput(c.email) === normEmail ||
+                          (normPhone && normalizePhoneInput(c.phone) === normPhone),
+                      );
+                      isReturning = previousApps.length > 0;
                     }
 
-                    // S3.4 & S3.5: Quét trùng ứng viên ở các Job khác
-                    const previousApps = store.candidates.filter(
-                      (c) =>
-                        normalizeEmailInput(c.email) === normEmail ||
-                        (normPhone && normalizePhoneInput(c.phone) === normPhone),
-                    );
-                    const isReturning = previousApps.length > 0;
-                    const newToken = `trk-${Date.now().toString(16)}`;
                     const ts = nowFormatted();
-
                     const newCand: CandidateCardData = {
-                      id: Date.now(),
+                      id: resolvedAppId,
                       jobId,
                       fullName: fullName.trim(),
                       email: normEmail,
@@ -2228,12 +2382,12 @@ export function App() {
                       resumeFileName,
                       resumeDataUrl,
                       stageCode: 'APPLIED',
-                      trackingToken: newToken,
+                      trackingToken: resolvedToken,
                       appliedAt: ts,
                       appliedDaysAgo: 0,
                       isReturningCandidate: isReturning,
                       previousApplicationsNote: isReturning
-                        ? `Phát hiện trùng Email/SĐT chuẩn hóa với ${previousApps.length} đơn ứng tuyển trước đó (D09)`
+                        ? 'Phát hiện trùng thông tin liên hệ với hồ sơ đã nộp trước đó trong hệ thống'
                         : undefined,
                       interviewScheduledAt: null,
                       interviewDurationMinutes: 60,
@@ -2252,7 +2406,7 @@ export function App() {
                           actorName: fullName.trim(),
                           actorRole: 'CANDIDATE',
                           note: isReturning
-                            ? `Ứng viên nộp hồ sơ CV "${resumeFileName}" (Nhận diện ứng viên cũ D09)`
+                            ? `Ứng viên nộp hồ sơ CV "${resumeFileName}" (Đã từng ứng tuyển trước đây)`
                             : `Ứng viên nộp hồ sơ mới CV "${resumeFileName}"`,
                           createdAt: ts,
                         },
@@ -2261,7 +2415,10 @@ export function App() {
 
                     setStore((prev) => ({
                       ...prev,
-                      candidates: [newCand, ...prev.candidates],
+                      candidates: [
+                        newCand,
+                        ...prev.candidates.filter((c) => c.id !== resolvedAppId),
+                      ],
                       emailOutbox: [
                         {
                           id: Date.now() + 2,
@@ -2269,7 +2426,7 @@ export function App() {
                           toEmails: [normEmail],
                           subject: `[ATS] Xác nhận đã nhận hồ sơ — ${targetJob.title}`,
                           category: 'APPLY_CONFIRM',
-                          bodyPreview: `Cảm ơn ${fullName.trim()} đã ứng tuyển vị trí ${targetJob.title}. Mã tra cứu Magic Link: ${newToken}`,
+                          bodyPreview: `Cảm ơn ${fullName.trim()} đã ứng tuyển vị trí ${targetJob.title}. Mã tra cứu hồ sơ: ${resolvedToken}`,
                           candidateId: newCand.id,
                         },
                         ...prev.emailOutbox,
@@ -2281,15 +2438,15 @@ export function App() {
                           actorName: fullName.trim(),
                           actorRole: 'CANDIDATE',
                           action: 'APPLY_JOB',
-                          detail: `Nộp CV "${resumeFileName}" vào Job "${targetJob.title}"${
-                            isReturning ? ' (Gắn nhãn Ứng viên cũ D09)' : ''
+                          detail: `Nộp CV "${resumeFileName}" vào vị trí "${targetJob.title}"${
+                            isReturning ? ' (Ứng viên cũ)' : ''
                           }`,
                         },
                         ...prev.auditLogs,
                       ],
                     }));
 
-                    return newToken;
+                    return resolvedToken;
                   }}
                 />
               )}
@@ -2341,7 +2498,7 @@ export function App() {
       <AnimatedSpringDialog
         open={scheduleTargetId !== null}
         onOpenChange={(open) => !open && setScheduleTargetId(null)}
-        title="Xếp Lịch Phỏng Vấn Hội Đồng & Gửi File Lịch .ics (S3.13)"
+        title="Xếp Lịch Phỏng Vấn Hội Đồng & Gửi Lịch Mời (.ics)"
         subtitle="Chọn từ 1 đến 5 người phỏng vấn trong danh sách nhân sự chuyên môn"
       >
         <form
@@ -2353,7 +2510,7 @@ export function App() {
               setViolation({
                 open: true,
                 code: 'INTERVIEW_INVALID',
-                message: 'Hội đồng phỏng vấn bắt buộc phải có từ 1 đến 5 giám khảo (S3.13).',
+                message: 'Hội đồng phỏng vấn bắt buộc phải có từ 1 đến 5 giám khảo.',
               });
               return;
             }
@@ -2364,7 +2521,7 @@ export function App() {
               setViolation({
                 open: true,
                 code: 'INTERVIEW_HAS_SCORECARDS',
-                message: `Không thể thay đổi lịch/hội đồng của "${targetCand.fullName}" vì đã có giám khảo nộp phiếu chấm điểm (S3.14).`,
+                message: `Không thể thay đổi lịch hoặc hội đồng của "${targetCand.fullName}" vì đã có giám khảo nộp phiếu chấm điểm.`,
                 candidateName: targetCand.fullName,
               });
               return;
@@ -2376,7 +2533,37 @@ export function App() {
             const selectedPanel = availableInterviewers.filter((u) =>
               scheduleInterviewerIds.includes(u.id),
             );
+            const panelIds =
+              selectedPanel.length > 0
+                ? selectedPanel.map((p) => p.id)
+                : availableInterviewers.slice(0, 2).map((p) => p.id);
             const ts = nowFormatted();
+
+            if (backendOnline && getAccessToken()) {
+              void atsApi
+                .scheduleInterview(scheduleTargetId, {
+                  scheduledAt: formatScheduleIso(scheduleDateTime),
+                  durationMinutes: scheduleDuration,
+                  meetingLink: scheduleLink,
+                  location: 'Phòng họp trực tuyến / Công ty',
+                  interviewerIds: panelIds,
+                })
+                .then(async () => {
+                  const orderedFlow = targetJob.stages
+                    .filter((s) => s.enabled && s.code !== 'REJECTED')
+                    .sort((a, b) => a.order - b.order);
+                  const currIdx = orderedFlow.findIndex((s) => s.code === targetCand.stageCode);
+                  const nextExpected = currIdx >= 0 ? orderedFlow[currIdx + 1] : undefined;
+                  if (nextExpected?.code === 'INTERVIEW') {
+                    await atsApi.transitionStage(scheduleTargetId, {
+                      toStageId: nextExpected.id,
+                      note: `Xếp lịch phỏng vấn (${scheduleDateTime})`,
+                    });
+                  }
+                  await syncFromBackend();
+                })
+                .catch((err) => showBackendGuardError(err, targetCand.fullName));
+            }
 
             setStore((prev) => ({
               ...prev,
@@ -2483,7 +2670,7 @@ export function App() {
 
           <div>
             <label className="block font-bold text-slate-700">
-              Chọn Hội đồng Phỏng vấn (1–5 giám khảo — S3.13):
+              Chọn Hội đồng Phỏng vấn (tối đa 5 giám khảo):
             </label>
             <div className="mt-1.5 space-y-1.5 rounded-xl border border-slate-200 bg-slate-50 p-3">
               {availableInterviewers.map((iv) => {
@@ -2540,8 +2727,8 @@ export function App() {
       <AnimatedSpringDialog
         open={calibrationTargetId !== null}
         onOpenChange={(open) => !open && setCalibrationTargetId(null)}
-        title="Ghi Biên Bản Họp Hiệu Chỉnh Điểm (Calibration Resolution — S4.16)"
-        subtitle="Giải quyết cảnh báo lệch điểm Δ_i ≥ 2.0 để mở khóa chuyển sang vòng OFFER (tối thiểu 10 ký tự)"
+        title="Ghi Biên Bản Họp Hiệu Chuẩn Điểm Hội Đồng"
+        subtitle="Giải quyết cảnh báo chênh lệch điểm để mở khóa chuyển sang vòng Đề nghị nhận việc (tối thiểu 10 ký tự)"
       >
         <form
           onSubmit={(e) => {
@@ -2552,11 +2739,19 @@ export function App() {
               setViolation({
                 open: true,
                 code: 'CALIB_NOTE_TOO_SHORT',
-                message: 'Biên bản họp Calibration bắt buộc phải có tối thiểu 10 ký tự (S4.16).',
+                message: 'Biên bản họp hiệu chuẩn bắt buộc phải có tối thiểu 10 ký tự.',
               });
               return;
             }
             const ts = nowFormatted();
+            const calibCand = store.candidates.find((c) => c.id === calibrationTargetId);
+            if (backendOnline && getAccessToken()) {
+              void atsApi
+                .submitCalibration(calibrationTargetId, calibrationInput.trim())
+                .then(() => syncFromBackend())
+                .catch((err) => showBackendGuardError(err, calibCand?.fullName));
+            }
+
             setStore((prev) => ({
               ...prev,
               candidates: prev.candidates.map((c) =>
@@ -2575,7 +2770,7 @@ export function App() {
                           toStageCode: c.stageCode,
                           actorName: currentUser.fullName,
                           actorRole: currentUser.role,
-                          note: `[Calibration] ${calibrationInput.trim()}`,
+                          note: `[Biên bản hiệu chuẩn] ${calibrationInput.trim()}`,
                           createdAt: ts,
                         },
                       ],
@@ -2585,7 +2780,7 @@ export function App() {
             }));
             appendAudit(
               'CALIBRATION_RESOLVED',
-              `Ghi biên bản Calibration: "${calibrationInput.trim()}"`,
+              `Ghi biên bản hiệu chuẩn: "${calibrationInput.trim()}"`,
             );
             setCalibrationTargetId(null);
           }}
@@ -2615,7 +2810,7 @@ export function App() {
               type="submit"
               className="cursor-pointer rounded-xl bg-emerald-600 px-4 py-2 font-bold text-white shadow-md hover:bg-emerald-700"
             >
-              Xác Nhận Đã Calibration
+              Xác Nhận Đã Hiệu Chuẩn
             </button>
           </div>
         </form>
@@ -2625,8 +2820,8 @@ export function App() {
       <AnimatedSpringDialog
         open={rejectTargetId !== null}
         onOpenChange={(open) => !open && setRejectTargetId(null)}
-        title="Xác Nhận Loại Hồ Sơ Ứng Viên (Bắt buộc nhập lý do — S3.10)"
-        subtitle="Theo quy tắc State Guard S3.10, không thể chuyển sang REJECTED nếu để trống lý do."
+        title="Xác Nhận Loại Hồ Sơ Ứng Viên"
+        subtitle="Vui lòng nhập rõ lý do trước khi chuyển ứng viên sang trạng thái Không đạt."
       >
         <form
           onSubmit={(e) => {
@@ -2639,7 +2834,7 @@ export function App() {
                 setViolation({
                   open: true,
                   code: 'GUARD_REJECT_REASON_REQUIRED',
-                  message: `Bắt buộc phải nhập lý do khi chuyển ứng viên "${targetCand.fullName}" sang trạng thái Loại hồ sơ (S3.10).`,
+                  message: `Bắt buộc phải nhập lý do khi chuyển ứng viên "${targetCand.fullName}" sang trạng thái Loại hồ sơ.`,
                   candidateName: targetCand.fullName,
                   fromStageName: targetCand.stageCode,
                   toStageName: 'REJECTED',
@@ -2648,6 +2843,20 @@ export function App() {
               return;
             }
             const ts = nowFormatted();
+            if (backendOnline && getAccessToken() && targetCand) {
+              const candJob = store.jobs.find((j) => j.id === targetCand.jobId) ?? selectedJob;
+              const rejectedStage = candJob.stages.find((s) => s.code === 'REJECTED');
+              if (rejectedStage) {
+                void atsApi
+                  .transitionStage(rejectTargetId, {
+                    toStageId: rejectedStage.id,
+                    note: rejectReasonInput.trim(),
+                  })
+                  .then(() => syncFromBackend())
+                  .catch((err) => showBackendGuardError(err, targetCand.fullName));
+              }
+            }
+
             setStore((prev) => ({
               ...prev,
               candidates: prev.candidates.map((c) =>
@@ -2684,7 +2893,7 @@ export function App() {
         >
           <div>
             <label className="block font-semibold text-slate-700">
-              Lý do loại hồ sơ (để trống và bấm Xác nhận để thử nghiệm State Guard S3.10)
+              Lý do loại hồ sơ (bắt buộc)
             </label>
             <textarea
               rows={3}
