@@ -316,5 +316,45 @@ describe('Spec 004 — Evaluation Service, Blind Lock, Variance & Calibration (S
       }),
     ).rejects.toMatchObject({ code: 'GUARD_TERMINAL_STATE' });
   });
+
+  it('Task 4 OWASP/IDOR: Chặn tuyệt đối HM có departmentId = null và hỗ trợ đủ 4 mức Recommendation (STRONG_NO_HIRE)', async () => {
+    const { service, application } = createMockEvaluationEnv();
+    const hmNullDept = {
+      id: 89,
+      email: 'hm.null@ats.local',
+      fullName: 'HM No Dept',
+      role: Role.HIRING_MANAGER,
+      departmentId: null,
+    };
+
+    await expect(service.getApplicationEvaluations(101, hmNullDept)).rejects.toMatchObject({
+      code: 'RBAC_SCOPE_DENIED',
+      status: 403,
+    });
+    await expect(service.getJobComparison(1, hmNullDept)).rejects.toMatchObject({
+      code: 'RBAC_SCOPE_DENIED',
+      status: 403,
+    });
+
+    application.hasVarianceAlert = true;
+    await expect(
+      service.recordCalibration(101, hmNullDept, 'Biên bản calibration hợp lệ trên 10 ký tự'),
+    ).rejects.toMatchObject({
+      code: 'RBAC_SCOPE_DENIED',
+      status: 403,
+    });
+
+    // Hỗ trợ đầy đủ Recommendation.STRONG_NO_HIRE
+    const sub = await service.submitScorecard(1, interviewerA, {
+      recommendation: Recommendation.STRONG_NO_HIRE,
+      overallComment: 'Chưa đáp ứng nền tảng',
+      scores: [
+        { criteriaId: 1, score: 1.5 },
+        { criteriaId: 2, score: 2.0 },
+        { criteriaId: 3, score: 2.5 },
+      ],
+    });
+    expect(sub.evaluationId).toBe(1);
+  });
 });
 

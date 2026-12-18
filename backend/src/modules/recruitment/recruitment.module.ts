@@ -9,9 +9,11 @@ import {
   Patch,
   Post,
   Put,
+  Query,
 } from '@nestjs/common';
 import { JobStatus, RequisitionStatus, Role, StageCode as PrismaStageCode } from '@prisma/client';
 import { AuthenticatedUser, CurrentUser, Public, Roles } from '../../shared/auth/auth-guards';
+import { assertDepartmentScope, stripSensitiveSalary } from '../../shared/auth/scope-guard';
 import { PrismaService } from '../../shared/database/prisma.service';
 import { DomainError } from '../../shared/domain/domain-error';
 import { applyStageConfig, buildDefaultStages, StageConfigInput } from '../../shared/domain/stage-rules';
@@ -22,10 +24,13 @@ export class RecruitmentService {
   constructor(private readonly prisma: PrismaService) {}
 
   async listRequisitions(actor: AuthenticatedUser) {
-    const where =
-      actor.role === Role.HIRING_MANAGER && actor.departmentId
-        ? { departmentId: actor.departmentId }
-        : undefined;
+    let where: { departmentId: number } | undefined;
+    if (actor.role === Role.HIRING_MANAGER) {
+      assertDepartmentScope(actor, actor.departmentId);
+      where = { departmentId: actor.departmentId! };
+    } else if (actor.role !== Role.ADMIN && actor.role !== Role.HR) {
+      assertDepartmentScope(actor, null);
+    }
     return this.prisma.jobRequisition.findMany({
       where,
       include: {
@@ -64,6 +69,13 @@ export class RecruitmentService {
   }
 
   async decideRequisition(id: number, decision: 'APPROVED' | 'REJECTED') {
+    if (decision !== 'APPROVED' && decision !== 'REJECTED') {
+      throw new DomainError(
+        'REQ_INVALID_DECISION',
+        'Quyết định duyệt định biên chỉ chấp nhận APPROVED hoặc REJECTED',
+        400,
+      );
+    }
     const req = await this.prisma.jobRequisition.findUnique({ where: { id } });
     if (!req) throw new DomainError('REQ_NOT_FOUND', 'Không tìm thấy yêu cầu tuyển dụng', 404);
     if (req.status !== RequisitionStatus.PENDING) {
@@ -75,8 +87,20 @@ export class RecruitmentService {
     });
   }
 
-  async listJobs() {
-    return this.prisma.job.findMany({
+  async listJobs(actor?: AuthenticatedUser, status?: JobStatus) {
+    if (actor?.role === Role.CANDIDATE) {
+      throw new DomainError('RBAC_FORBIDDEN', 'Bạn không có quyền truy cập danh sách vị trí nội bộ', 403);
+    }
+    const where: { status?: JobStatus; requisition?: { departmentId: number } } = {};
+    if (status && Object.values(JobStatus).includes(status)) {
+      where.status = status;
+    }
+    if (actor?.role === Role.HIRING_MANAGER) {
+      assertDepartmentScope(actor, actor.departmentId);
+      where.requisition = { departmentId: actor.departmentId! };
+    }
+    const jobs = await this.prisma.job.findMany({
+      where: Object.keys(where).length > 0 ? where : undefined,
       include: {
         requisition: { include: { department: true } },
         stages: { orderBy: { stageOrder: 'asc' } },
@@ -85,9 +109,13 @@ export class RecruitmentService {
       },
       orderBy: { createdAt: 'desc' },
     });
+    return actor ? stripSensitiveSalary(actor.role, jobs) : jobs;
   }
 
-  async getJob(id: number) {
+  async getJob(id: number, actor?: AuthenticatedUser) {
+    if (actor?.role === Role.CANDIDATE) {
+      throw new DomainError('RBAC_FORBIDDEN', 'Bạn không có quyền truy cập chi tiết vị trí nội bộ', 403);
+    }
     const job = await this.prisma.job.findUnique({
       where: { id },
       include: {
@@ -98,7 +126,10 @@ export class RecruitmentService {
       },
     });
     if (!job) throw new DomainError('JOB_NOT_FOUND', 'Không tìm thấy vị trí tuyển dụng', 404);
-    return job;
+    if (actor?.role === Role.HIRING_MANAGER) {
+      assertDepartmentScope(actor, job.requisition.departmentId);
+    }
+    return actor ? stripSensitiveSalary(actor.role, job) : job;
   }
 
   async createJob(dto: {
@@ -121,7 +152,7 @@ export class RecruitmentService {
       throw new DomainError('REQ_ALREADY_HAS_JOB', 'Yêu cầu tuyển dụng này đã có Job liên kết (1-1)');
     }
     const threshold = dto.passScoreThreshold ?? 3.5;
-    if (threshold < 1 || threshold > 5) {
+    if (!Number.isFinite(threshold) || threshold < 1 || threshold > 5) {
       throw new DomainError('JOB_INVALID_THRESHOLD', 'Ngưỡng điểm đậu phải từ 1.00 đến 5.00');
     }
 
@@ -241,11 +272,14 @@ export class RecruitmentService {
     if (job.status === JobStatus.CLOSED) {
       throw new DomainError('JOB_CONFIG_LOCKED', 'Không thể chỉnh sửa Job đã đóng (CLOSED)');
     }
-    if (
-      dto.passScoreThreshold !== undefined &&
-      (dto.passScoreThreshold < 1 || dto.passScoreThreshold > 5)
-    ) {
-      throw new DomainError('JOB_INVALID_THRESHOLD', 'Ngưỡng điểm đậu phải từ 1.00 đến 5.00');
+    let validatedThreshold: number | undefined;
+    if (dto.passScoreThreshold !== undefined) {
+      const threshold = Number(dto.passScoreThreshold);
+      if (!Number.isFinite(threshold) || threshold < 1 || threshold > 5) {
+        throw new DomainError('JOB_INVALID_THRESHOLD', 'Ngưỡng điểm đậu phải từ 1.00 đến 5.00');
+      }
+      await this.ensureJobConfigMutable(jobId);
+      validatedThreshold = threshold;
     }
     return this.prisma.job.update({
       where: { id: jobId },
@@ -254,9 +288,7 @@ export class RecruitmentService {
         ...(dto.description !== undefined ? { description: dto.description.trim() } : {}),
         ...(dto.requirements !== undefined ? { requirements: dto.requirements.trim() } : {}),
         ...(dto.salaryRange !== undefined ? { salaryRange: dto.salaryRange } : {}),
-        ...(dto.passScoreThreshold !== undefined
-          ? { passScoreThreshold: dto.passScoreThreshold }
-          : {}),
+        ...(validatedThreshold !== undefined ? { passScoreThreshold: validatedThreshold } : {}),
       },
     });
   }
@@ -334,14 +366,16 @@ export class RecruitmentController {
     return this.service.decideRequisition(id, body.decision);
   }
 
+  @Roles(Role.ADMIN, Role.HR, Role.HIRING_MANAGER, Role.INTERVIEWER)
   @Get('jobs')
-  listJobs() {
-    return this.service.listJobs();
+  listJobs(@CurrentUser() user: AuthenticatedUser, @Query('status') status?: JobStatus) {
+    return this.service.listJobs(user, status);
   }
 
+  @Roles(Role.ADMIN, Role.HR, Role.HIRING_MANAGER, Role.INTERVIEWER)
   @Get('jobs/:id')
-  getJob(@Param('id', ParseIntPipe) id: number) {
-    return this.service.getJob(id);
+  getJob(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthenticatedUser) {
+    return this.service.getJob(id, user);
   }
 
   @Roles(Role.ADMIN, Role.HR)

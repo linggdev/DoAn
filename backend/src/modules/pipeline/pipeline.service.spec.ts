@@ -108,12 +108,29 @@ describe('Spec 003 — Apply, Deduplication, State Machine Guards & Concurrency 
           };
         }),
         findMany: jest.fn(async ({ where }: any) => {
-          return applications.filter(
-            (a) =>
-              a.jobId === where.jobId &&
-              a.status === where.status &&
-              (where.id?.not ? a.id !== where.id.not : true),
-          );
+          return applications
+            .filter(
+              (a) =>
+                (where?.jobId ? a.jobId === where.jobId : true) &&
+                (where?.status ? a.status === where.status : true) &&
+                (where?.id?.not ? a.id !== where.id.not : true),
+            )
+            .map((a) => {
+              const cand = candidates.find((c) => c.id === a.candidateId);
+              const candAppCount = applications.filter((x) => x.candidateId === a.candidateId).length;
+              const currentStage = stages.find((s) => s.id === a.currentStageId);
+              const activeIvs = interviews.filter(
+                (iv) => iv.applicationId === a.id && iv.status !== InterviewStatus.CANCELLED,
+              );
+              return {
+                ...a,
+                candidate: cand ? { ...cand, _count: { applications: candAppCount } } : null,
+                currentStage,
+                offerApprover: null,
+                calibrator: null,
+                interviews: activeIvs,
+              };
+            });
         }),
         create: jest.fn(async ({ data }: any) => {
           const app = {
@@ -383,6 +400,124 @@ describe('Spec 003 — Apply, Deduplication, State Machine Guards & Concurrency 
       expect(rejected[0].reason.code).toBe('GUARD_HEADCOUNT_FULL');
       expect(requisition.filledCount).toBe(1);
     }
+  });
+
+  it('Task 4 OWASP/IDOR & Blind Lock F12: Khóa scope HM/Interviewer, ẩn lương với Interviewer, ẩn điểm F12 khi chưa nộp đủ phiếu, validate UUID & đồng nhất mô tả trackByToken', async () => {
+    const { candidateService, pipelineService, applications, interviews } =
+      createMockPipelineEnv(2);
+
+    const a1 = await candidateService.applyToJob(1, {
+      fullName: 'Ứng viên Blind',
+      email: 'blind@dev.vn',
+      resumeUrl: '/uploads/blind.pdf',
+    });
+    const a2 = await candidateService.applyToJob(1, {
+      fullName: 'Ứng viên Khác',
+      email: 'other@dev.vn',
+      resumeUrl: '/uploads/other.pdf',
+    });
+
+    // Giả lập lịch phỏng vấn chỉ cho a1 với giám khảo [4, 5], mới 1/2 người nộp nhưng DB có dữ liệu nhạy cảm
+    await pipelineService.scheduleInterview(a1.applicationId, {
+      scheduledAt: '2027-01-10T09:00:00Z',
+      durationMinutes: 60,
+      interviewerIds: [4, 5],
+    });
+    interviews[0].participants[0].hasSubmittedScorecard = true;
+    applications[0].overallScore = 4.25;
+    applications[0].hasVarianceAlert = true;
+    applications[0].isDisqualified = true;
+    applications[0].offerSalary = '45.000.000 VNĐ';
+    applications[0].trackingToken = '550e8400-e29b-41d4-a716-446655440000';
+    applications[1].trackingToken = '660e8400-e29b-41d4-a716-446655440000';
+    applications[1].currentStageId = 2; // SCREENING
+
+    const hmOther = {
+      id: 20,
+      email: 'hm2@ats.local',
+      fullName: 'HM Dept 2',
+      role: Role.HIRING_MANAGER,
+      departmentId: 2,
+    };
+    const hmNull = {
+      id: 21,
+      email: 'hm.null@ats.local',
+      fullName: 'HM Null',
+      role: Role.HIRING_MANAGER,
+      departmentId: null,
+    };
+    const intInPanel = {
+      id: 4,
+      email: 'int1@ats.local',
+      fullName: 'Int 1',
+      role: Role.INTERVIEWER,
+      departmentId: 1,
+    };
+    const intOutsider = {
+      id: 99,
+      email: 'int99@ats.local',
+      fullName: 'Outsider',
+      role: Role.INTERVIEWER,
+      departmentId: 1,
+    };
+
+    // HM khác phòng & HM departmentId=null bị chặn 403 RBAC_SCOPE_DENIED
+    await expect((pipelineService.getKanban as any)(1, hmOther)).rejects.toMatchObject({
+      code: 'RBAC_SCOPE_DENIED',
+      status: 403,
+    });
+    await expect((pipelineService.getKanban as any)(1, hmNull)).rejects.toMatchObject({
+      code: 'RBAC_SCOPE_DENIED',
+      status: 403,
+    });
+    await expect(
+      (pipelineService.getApplicationDetail as any)(a1.applicationId, hmNull),
+    ).rejects.toMatchObject({ code: 'RBAC_SCOPE_DENIED', status: 403 });
+
+    // Blind Lock F12 trên Kanban cho HR: mới nộp 1/2 -> ép overallScore=null, hasVarianceAlert=false, isDisqualified=false
+    const hrKanban = await (pipelineService.getKanban as any)(1, hrActor);
+    const allHrCards = hrKanban.columns.flatMap((c: any) => c.cards);
+    const blindCard = allHrCards.find((c: any) => c.id === a1.applicationId);
+    expect(blindCard.overallScore).toBeNull();
+    expect(blindCard.hasVarianceAlert).toBe(false);
+    expect(blindCard.isDisqualified).toBe(false);
+
+    // Blind Lock F12 trên Detail cho HR
+    const hrDetailLocked = await (pipelineService.getApplicationDetail as any)(
+      a1.applicationId,
+      hrActor,
+    );
+    expect(hrDetailLocked.overallScore).toBeNull();
+    expect(hrDetailLocked.hasVarianceAlert).toBe(false);
+    expect(hrDetailLocked.isDisqualified).toBe(false);
+
+    // Interviewer trong hội đồng chỉ thấy đơn a1 trên Kanban, không thấy a2 và bị lọc lương
+    const intKanban = await (pipelineService.getKanban as any)(1, intInPanel);
+    const intCards = intKanban.columns.flatMap((c: any) => c.cards);
+    expect(intCards.map((c: any) => c.id)).toEqual([a1.applicationId]);
+
+    const intDetail = await (pipelineService.getApplicationDetail as any)(
+      a1.applicationId,
+      intInPanel,
+    );
+    expect('offerSalary' in intDetail).toBe(false);
+
+    // Interviewer ngoài hội đồng bị chặn 403 RBAC_SCOPE_DENIED
+    await expect(
+      (pipelineService.getApplicationDetail as any)(a1.applicationId, intOutsider),
+    ).rejects.toMatchObject({ code: 'RBAC_SCOPE_DENIED', status: 403 });
+
+    // trackByToken: token không phải UUID bị chặn 404 TRACK_NOT_FOUND trước khi query DB
+    await expect(pipelineService.trackByToken('not-a-valid-uuid')).rejects.toMatchObject({
+      code: 'TRACK_NOT_FOUND',
+      status: 404,
+    });
+
+    // trackByToken: APPLIED và SCREENING trả mô tả đồng nhất (không lộ vòng nội bộ D15)
+    const tApplied = await pipelineService.trackByToken('550e8400-e29b-41d4-a716-446655440000');
+    const tScreening = await pipelineService.trackByToken('660e8400-e29b-41d4-a716-446655440000');
+    expect(tApplied.publicStatus).toBe(tScreening.publicStatus);
+    expect(tApplied.description).toBe(tScreening.description);
   });
 });
 

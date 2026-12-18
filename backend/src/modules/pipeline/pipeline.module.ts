@@ -18,6 +18,11 @@ import {
   StageCode,
 } from '@prisma/client';
 import { AuthenticatedUser, CurrentUser, Public, Roles } from '../../shared/auth/auth-guards';
+import {
+  assertDepartmentScope,
+  assertValidUuid,
+  stripSensitiveSalary,
+} from '../../shared/auth/scope-guard';
 import { PrismaService } from '../../shared/database/prisma.service';
 import { DomainError } from '../../shared/domain/domain-error';
 import { StageCode as DomainStageCode } from '../../shared/domain/stage-rules';
@@ -31,7 +36,10 @@ export class PipelineService {
     private readonly mail: MailService,
   ) {}
 
-  async getKanban(jobId: number) {
+  async getKanban(jobId: number, actor?: AuthenticatedUser) {
+    if (actor?.role === Role.CANDIDATE) {
+      throw new DomainError('RBAC_FORBIDDEN', 'Bạn không có quyền truy cập bảng Kanban nội bộ', 403);
+    }
     const job = await this.prisma.job.findUnique({
       where: { id: jobId },
       include: {
@@ -41,6 +49,9 @@ export class PipelineService {
       },
     });
     if (!job) throw new DomainError('JOB_NOT_FOUND', 'Không tìm thấy vị trí tuyển dụng', 404);
+    if (actor?.role === Role.HIRING_MANAGER) {
+      assertDepartmentScope(actor, job.requisition.departmentId);
+    }
 
     const applications = await this.prisma.application.findMany({
       where: { jobId },
@@ -68,18 +79,28 @@ export class PipelineService {
       orderBy: { appliedAt: 'desc' },
     });
 
+    const visibleApplications =
+      actor?.role === Role.INTERVIEWER
+        ? applications.filter((app) =>
+            app.interviews[0]?.participants.some((p) => p.interviewerId === actor.id),
+          )
+        : applications;
+
     const columns = job.stages.map((stage) => ({
       id: stage.id,
       stageCode: stage.stageCode,
       stageName: stage.stageName,
       stageOrder: stage.stageOrder,
-      cards: applications
+      cards: visibleApplications
         .filter((app) => app.currentStageId === stage.id)
         .map((app) => {
           const activeInterview = app.interviews[0] ?? null;
           const totalParticipants = activeInterview?.participants.length ?? 0;
           const submittedCount =
             activeInterview?.participants.filter((p) => p.hasSubmittedScorecard).length ?? 0;
+          const isBlindLocked =
+            Boolean(activeInterview) &&
+            (totalParticipants === 0 || submittedCount < totalParticipants);
           return {
             id: app.id,
             candidateId: app.candidateId,
@@ -92,9 +113,10 @@ export class PipelineService {
             status: app.status,
             currentStageId: app.currentStageId,
             currentStageCode: app.currentStage.stageCode,
-            overallScore: app.overallScore !== null ? Number(app.overallScore) : null,
-            hasVarianceAlert: app.hasVarianceAlert,
-            isDisqualified: app.isDisqualified,
+            overallScore:
+              isBlindLocked || app.overallScore === null ? null : Number(app.overallScore),
+            hasVarianceAlert: isBlindLocked ? false : app.hasVarianceAlert,
+            isDisqualified: isBlindLocked ? false : app.isDisqualified,
             isCalibrated: Boolean(app.calibratedAt),
             calibrationNote: app.calibrationNote,
             isOfferApproved: Boolean(app.offerApprovedBy),
@@ -123,7 +145,7 @@ export class PipelineService {
         }),
     }));
 
-    return {
+    const payload = {
       job: {
         id: job.id,
         title: job.title,
@@ -136,9 +158,13 @@ export class PipelineService {
       },
       columns,
     };
+    return actor ? stripSensitiveSalary(actor.role, payload) : payload;
   }
 
-  async getApplicationDetail(applicationId: number) {
+  async getApplicationDetail(applicationId: number, actor?: AuthenticatedUser) {
+    if (actor?.role === Role.CANDIDATE) {
+      throw new DomainError('RBAC_FORBIDDEN', 'Bạn không có quyền truy cập chi tiết hồ sơ nội bộ', 403);
+    }
     const app = await this.prisma.application.findUnique({
       where: { id: applicationId },
       include: {
@@ -186,7 +212,40 @@ export class PipelineService {
       },
     });
     if (!app) throw new DomainError('APP_NOT_FOUND', 'Không tìm thấy đơn ứng tuyển', 404);
-    return app;
+    if (actor?.role === Role.HIRING_MANAGER) {
+      assertDepartmentScope(actor, app.job.requisition.departmentId);
+    }
+
+    const activeInterview = app.interviews[0] ?? null;
+    if (actor?.role === Role.INTERVIEWER) {
+      const isParticipant = activeInterview?.participants.some(
+        (p) => p.interviewerId === actor.id,
+      );
+      if (!isParticipant) {
+        throw new DomainError(
+          'RBAC_SCOPE_DENIED',
+          'Bạn không thuộc hội đồng phỏng vấn của đơn ứng tuyển này',
+          403,
+        );
+      }
+    }
+
+    const totalParticipants = activeInterview?.participants.length ?? 0;
+    const submittedCount =
+      activeInterview?.participants.filter((p) => p.hasSubmittedScorecard).length ?? 0;
+    const isBlindLocked =
+      Boolean(activeInterview) && (totalParticipants === 0 || submittedCount < totalParticipants);
+
+    const safeApp = isBlindLocked
+      ? {
+          ...app,
+          overallScore: null,
+          hasVarianceAlert: false,
+          isDisqualified: false,
+        }
+      : app;
+
+    return actor ? stripSensitiveSalary(actor.role, safeApp) : safeApp;
   }
 
   /**
@@ -567,12 +626,8 @@ export class PipelineService {
         'Chỉ có thể duyệt Offer khi ứng viên đang ở vòng Đề nghị (OFFER)',
       );
     }
-    if (
-      actor.role === Role.HIRING_MANAGER &&
-      actor.departmentId &&
-      actor.departmentId !== app.job.requisition.departmentId
-    ) {
-      throw new DomainError('AUTH_FORBIDDEN', 'Bạn chỉ được duyệt Offer cho phòng ban của mình', 403);
+    if (actor.role === Role.HIRING_MANAGER) {
+      assertDepartmentScope(actor, app.job.requisition.departmentId);
     }
 
     return this.prisma.$transaction(async (tx) => {
@@ -674,6 +729,8 @@ export class PipelineService {
 
   /** Trang tra cứu công khai (D15: không lộ điểm số hay lý do loại nội bộ). */
   async trackByToken(trackingToken: string) {
+    assertValidUuid(trackingToken, 'TRACK_NOT_FOUND');
+
     const app = await this.prisma.application.findUnique({
       where: { trackingToken },
       include: {
@@ -696,22 +753,15 @@ export class PipelineService {
     }
 
     const code = app.currentStage.stageCode;
+    const preInterviewInfo = {
+      label: 'Đang xem xét hồ sơ',
+      stepIndex: 1,
+      description: 'Hồ sơ của bạn đã được hệ thống ghi nhận và đang được bộ phận Tuyển dụng xem xét.',
+    };
     const publicLabelMap: Record<StageCode, { label: string; stepIndex: number; description: string }> = {
-      APPLIED: {
-        label: 'Đang xem xét hồ sơ',
-        stepIndex: 1,
-        description: 'Hồ sơ của bạn đã được hệ thống ghi nhận và đang được bộ phận Tuyển dụng rà soát.',
-      },
-      SCREENING: {
-        label: 'Đang xem xét hồ sơ',
-        stepIndex: 1,
-        description: 'Hồ sơ của bạn đang trong giai đoạn sàng lọc chuyên môn.',
-      },
-      TEST: {
-        label: 'Đang xem xét hồ sơ',
-        stepIndex: 1,
-        description: 'Hồ sơ của bạn đang trong giai đoạn đánh giá năng lực.',
-      },
+      APPLIED: preInterviewInfo,
+      SCREENING: preInterviewInfo,
+      TEST: preInterviewInfo,
       INTERVIEW: {
         label: 'Mời phỏng vấn',
         stepIndex: 2,
@@ -765,19 +815,31 @@ export class PipelineService {
 export class PipelineController {
   constructor(private readonly service: PipelineService) {}
 
+  @Roles(Role.ADMIN, Role.HR, Role.HIRING_MANAGER, Role.INTERVIEWER)
   @Get('jobs/:jobId/kanban')
-  getKanban(@Param('jobId', ParseIntPipe) jobId: number) {
-    return this.service.getKanban(jobId);
+  getKanban(
+    @Param('jobId', ParseIntPipe) jobId: number,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.getKanban(jobId, user);
   }
 
+  @Roles(Role.ADMIN, Role.HR, Role.HIRING_MANAGER, Role.INTERVIEWER)
   @Get('applications/:id')
-  getApplicationDetail(@Param('id', ParseIntPipe) id: number) {
-    return this.service.getApplicationDetail(id);
+  getApplicationDetail(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.getApplicationDetail(id, user);
   }
 
+  @Roles(Role.ADMIN, Role.HR, Role.HIRING_MANAGER, Role.INTERVIEWER)
   @Get('applications/:id/resume')
-  async getApplicationResume(@Param('id', ParseIntPipe) id: number) {
-    const app = await this.service.getApplicationDetail(id);
+  async getApplicationResume(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const app = await this.service.getApplicationDetail(id, user);
     return {
       applicationId: app.id,
       candidateName: app.candidate.fullName,
@@ -834,6 +896,7 @@ export class PipelineController {
     return this.service.cancelInterview(id);
   }
 
+  @Roles(Role.ADMIN, Role.HR, Role.HIRING_MANAGER, Role.INTERVIEWER)
   @Get('interviews/mine')
   listMyInterviews(@CurrentUser() user: AuthenticatedUser) {
     return this.service.listMyInterviews(user);

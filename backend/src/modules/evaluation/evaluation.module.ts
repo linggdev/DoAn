@@ -10,6 +10,7 @@ import {
 } from '@nestjs/common';
 import { ApplicationStatus, InterviewStatus, Recommendation, Role } from '@prisma/client';
 import { AuthenticatedUser, CurrentUser, Roles } from '../../shared/auth/auth-guards';
+import { assertDepartmentScope } from '../../shared/auth/scope-guard';
 import { PrismaService } from '../../shared/database/prisma.service';
 import { DomainError } from '../../shared/domain/domain-error';
 import { resolveVisibility } from './blind.policy';
@@ -205,17 +206,8 @@ export class EvaluationService {
     });
     if (!app) throw new DomainError('APP_NOT_FOUND', 'Không tìm thấy đơn ứng tuyển', 404);
 
-    if (
-      viewer.role === Role.HIRING_MANAGER &&
-      viewer.departmentId &&
-      app.job?.requisition?.departmentId &&
-      viewer.departmentId !== app.job.requisition.departmentId
-    ) {
-      throw new DomainError(
-        'RBAC_SCOPE_DENIED',
-        'Bạn chỉ được xem kết quả đánh giá ứng viên thuộc phòng ban của mình',
-        403,
-      );
+    if (viewer.role === Role.HIRING_MANAGER) {
+      assertDepartmentScope(viewer, app.job?.requisition?.departmentId ?? null);
     }
 
     const activeInterview = app.interviews[0] ?? null;
@@ -326,18 +318,7 @@ export class EvaluationService {
       },
     });
     if (!app) throw new DomainError('APP_NOT_FOUND', 'Không tìm thấy đơn ứng tuyển', 404);
-    if (
-      actor.role === Role.HIRING_MANAGER &&
-      actor.departmentId &&
-      app.job?.requisition?.departmentId &&
-      actor.departmentId !== app.job.requisition.departmentId
-    ) {
-      throw new DomainError(
-        'RBAC_SCOPE_DENIED',
-        'Bạn chỉ được ký biên bản Calibration cho ứng viên thuộc phòng ban của mình',
-        403,
-      );
-    }
+    assertDepartmentScope(actor, app.job?.requisition?.departmentId ?? null);
     if (app.status !== ApplicationStatus.ACTIVE) {
       throw new DomainError(
         'GUARD_TERMINAL_STATE',
@@ -395,17 +376,8 @@ export class EvaluationService {
       },
     });
     if (!job) throw new DomainError('JOB_NOT_FOUND', 'Không tìm thấy vị trí tuyển dụng', 404);
-    if (
-      viewer?.role === Role.HIRING_MANAGER &&
-      viewer.departmentId &&
-      job.requisition?.departmentId &&
-      viewer.departmentId !== job.requisition.departmentId
-    ) {
-      throw new DomainError(
-        'RBAC_SCOPE_DENIED',
-        'Bạn chỉ được xem bảng xếp hạng ứng viên thuộc phòng ban của mình',
-        403,
-      );
+    if (viewer) {
+      assertDepartmentScope(viewer, job.requisition?.departmentId ?? null);
     }
 
     const criteriaSpecs = job.criteria.map((c) => ({
@@ -468,6 +440,7 @@ export class EvaluationService {
 export class EvaluationController {
   constructor(private readonly service: EvaluationService) {}
 
+  @Roles(Role.ADMIN, Role.HR, Role.HIRING_MANAGER, Role.INTERVIEWER)
   @Post('interviews/:id/evaluations')
   submitScorecard(
     @Param('id', ParseIntPipe) interviewId: number,
