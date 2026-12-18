@@ -1,49 +1,52 @@
-# Feature Spec 004 — Scorecard Engine: Chấm mù, Trọng số, Độ lệch, Điểm liệt, Calibration
+# Feature Spec 004 — Scorecard Engine: Full-Panel Blind Lock, Trọng số, Độ lệch, Điểm liệt, Calibration & PDF Report
 
-**Ưu tiên:** P1 · **Phụ thuộc:** 002, 003 · **Trạng thái:** Approved
+**Ưu tiên:** P1 · **Phụ thuộc:** 002, 003 · **Chặng thực thi:** Chặng 1 (Row Lock `D03`, 4 mức Recommendation, F12 Blind Lock, HM Scope), Chặng 3 (Xuất PDF Biên bản Hội đồng, E2E Concurrency `D03`) · **Trạng thái:** Approved (V3 — C+ Hardened)
 
 ## Định nghĩa
-Job có *n* tiêu chí, trọng số $W_i = \text{weight\_percent}_i/100$ ($\sum W_i = 1$). Hội đồng *m* người, điểm $P_{i,j} \in \{1.0, 1.5, …, 5.0\}$.
-- Trung bình tiêu chí: $\bar P_i = \frac1m\sum_j P_{i,j}$
+Job có *n* tiêu chí, trọng số nguyên phần trăm $w_i \in [1, 100]$ ($\sum w_i = 100$, $W_i = w_i / 100$). Hội đồng $m \in [1, 5]$ người, điểm $P_{i,j} \in \{1.0, 1.5, \dots, 5.0\}$ (xử lý bằng số nguyên nửa điểm $h_{i,j} = 2 P_{i,j} \in \{2, 3, \dots, 10\}$ để tránh sai số dấu phẩy động).
+- Trung bình tiêu chí: $\bar P_i = \frac{1}{m}\sum_j P_{i,j}$
 - Độ lệch: $\Delta_i = \max_j P_{i,j} - \min_j P_{i,j}$
-- Điểm tổng: $S = \sum_i W_i \bar P_i$ (làm tròn 2 chữ số)
+- Điểm tổng hợp: $S = \text{round}\left(\sum_i W_i \bar P_i,\; 2\right)$
+- Khuyến nghị (`enum Recommendation` — 4 mức thống nhất): `STRONG_HIRE | HIRE | NO_HIRE | STRONG_NO_HIRE`
 
 ## User Stories
 
 ### US1 (P1) — Người phỏng vấn nộp phiếu độc lập
-- **S4.1** — *Given* tôi thuộc hội đồng và chưa nộp, *When* nộp phiếu chấm **đủ mọi tiêu chí** (1.0–5.0, bước 0.5) kèm khuyến nghị, *Then* phiếu được lưu, tôi được đánh dấu đã nộp.
-- **S4.2** — *Given* phiếu thiếu tiêu chí, có điểm ngoài thang/không đúng bước 0.5, hoặc tôi không thuộc hội đồng, *When* nộp, *Then* bị từ chối.
-- **S4.3** — *Given* tôi đã nộp, *When* nộp lại hoặc sửa, *Then* bị từ chối (phiếu bất biến — D06).
-- **S4.4** — *Given* lịch phỏng vấn đã huỷ, *When* nộp phiếu, *Then* bị từ chối.
+- **S4.1** — *Given* tôi thuộc hội đồng (`InterviewParticipant`) và chưa nộp, *When* nộp phiếu chấm **đủ mọi tiêu chí** (1.0–5.0, bước 0.5) kèm `recommendation` (1 trong 4 mức), *Then* phiếu được lưu bất biến, tôi được đánh dấu `hasSubmittedScorecard = true`.
+- **S4.2** — *Given* phiếu thiếu tiêu chí, điểm sai bước 0.5, hoặc tôi không thuộc hội đồng, *When* nộp, *Then* bị từ chối (`EVAL_INCOMPLETE_SCORES` / `EVAL_INVALID_SCORE` / `EVAL_NOT_PARTICIPANT`).
+- **S4.3** — *Given* tôi đã nộp, *When* nộp lại hoặc sửa, *Then* bị từ chối `EVAL_ALREADY_SUBMITTED` (phiếu bất biến — `D06`).
+- **S4.4** — *Given* lịch phỏng vấn đã hủy (`CANCELLED`), *When* nộp phiếu, *Then* bị từ chối.
 
-### US2 (P1) — Chấm mù (Blind Lock)
-- **S4.5** — *Given* hội đồng A, B; A đã nộp, B chưa, *When* B xem kết quả đánh giá, *Then* B không thấy điểm/nhận xét của A (chỉ thấy phiếu của mình nếu có).
+### US2 (P1) — Full-Panel Blind Lock & Chống Soi F12 Network (`D10`)
+- **S4.5** — *Given* hội đồng A, B; A đã nộp, B chưa, *When* B gọi bất kỳ API nào (`evaluations`, `kanban`, `applications/:id`), *Then* payload JSON trả về **không chứa bất kỳ điểm số hay nhận xét nào của A** (kiểm chứng trực tiếp qua F12 Network trong Demo 60 giây).
 - **S4.6** — *Given* như S4.5, *When* A xem, *Then* A chỉ thấy phiếu của chính A.
-- **S4.7** — *Given* như S4.5, *When* HR xem, *Then* HR chỉ thấy tiến độ "1/2 đã nộp" và ai đã nộp, không thấy điểm.
-- **S4.8** — *Given* cả A, B đã nộp, *When* bất kỳ ai có quyền xem, *Then* thấy đầy đủ điểm từng người, trung bình, độ lệch từng tiêu chí và điểm tổng.
+- **S4.7** — *Given* như S4.5, *When* HR / Admin / HM xem, *Then* chỉ thấy tiến độ `"1/2 đã nộp"` và ai đã nộp, **không thấy điểm chi tiết hay `overallScore`**.
+- **S4.8** — *Given* 100% hội đồng (cả A và B) đã khóa phiếu, *When* người có quyền xem (đúng phòng ban/hội đồng), *Then* mở khóa toàn bộ bảng điểm chi tiết, trung bình từng tiêu chí, độ lệch $\Delta_i$, điểm liệt và điểm tổng $S$, đồng thời phát sự kiện SSE `BLIND_LOCK_OPENED`.
 
-### US3 (P1) — Tính điểm khi phiếu cuối được nộp
-- **S4.9 (Điểm tổng)** — *Given* tiêu chí "Chuyên môn" 60%, "Giao tiếp" 40%; A chấm 4.0/3.0, B chấm 4.0/4.0, *When* B (người cuối) nộp, *Then* $\bar P$ = 4.0 / 3.5; $S = 0.6·4.0 + 0.4·3.5 = 3.80$; không cảnh báo, không điểm liệt.
-- **S4.10 (Độ lệch)** — *Given* tiêu chí "Giải quyết vấn đề"; A chấm 5.0, B chấm 2.0, *When* B nộp, *Then* trung bình tiêu chí 3.50, $\Delta = 3.0 \ge 2.0$ ⇒ bật cảnh báo lệch điểm.
-- **S4.11 (Biên lệch)** — *Given* A chấm 4.0, B chấm 2.5 ($\Delta = 1.5$), *Then* **không** cảnh báo; A 4.0, B 2.0 ($\Delta = 2.0$) ⇒ **có** cảnh báo.
-- **S4.12 (Điểm liệt tập thể)** — *Given* "Chuyên môn" là tiêu chí điểm liệt; A chấm 2.0, B chấm 1.5 (TB 1.75 < 2.0), *When* B nộp, *Then* ứng viên bị gắn điểm liệt (dù điểm tổng có thể ≥ ngưỡng).
-- **S4.13 (Điểm liệt cá nhân)** — *Given* tiêu chí điểm liệt; A chấm 4.0, B chấm 1.5 (TB 2.75), *When* B nộp, *Then* **không** gắn điểm liệt nhưng **bật cảnh báo** (buộc calibration).
-- **S4.14 (Chưa đủ phiếu)** — *Given* hội đồng 3 người, mới 2 người nộp (kể cả có điểm 1.0 ở tiêu chí điểm liệt), *Then* chưa có điểm tổng, chưa cờ nào được bật (D03).
-- **S4.15** — *Given* phiếu cuối được nộp, *Then* buổi phỏng vấn chuyển Hoàn thành; mọi cập nhật trên xảy ra trong cùng 1 giao dịch với việc lưu phiếu.
+### US3 (P1) — Tính điểm nguyên tử khi phiếu cuối được nộp (`D03`, `D04`, `D05`)
+- **S4.9 (Điểm tổng):** Tiêu chí 60% / 40%; A chấm `4.0 / 3.0`, B chấm `4.0 / 4.0` $\implies$ $\bar P = 4.0 / 3.5$, $S = 3.80$.
+- **S4.10 (Độ lệch):** A chấm `5.0`, B chấm `2.0` $\implies$ $\Delta = 3.0 \ge 2.0$ $\implies$ `hasVarianceAlert = true`.
+- **S4.11 (Biên lệch):** $\Delta = 1.5$ không bật cảnh báo; $\Delta = 2.0$ bật cảnh báo.
+- **S4.12 (Điểm liệt tập thể):** Tiêu chí knock-out có trung bình $\bar P_i < 2.0$ $\implies$ `isDisqualified = true` (kể cả khi $S \ge$ ngưỡng).
+- **S4.13 (Điểm liệt cá nhân):** Tiêu chí knock-out có cá nhân chấm $\le 1.5$ nhưng $\bar P_i \ge 2.0$ $\implies$ không loại ngay nhưng bật `hasVarianceAlert = true` (buộc Calibration).
+- **S4.14 (Chưa đủ phiếu):** 2/3 người nộp $\implies$ `overallScore = null`, chưa bật cờ nào (`D03`).
+- **S4.15 (Khóa hàng chống Race Condition `D03`):** Trong `submitScorecard`, transaction khóa hàng `SELECT id FROM interviews WHERE id = $1 FOR UPDATE` trước khi đếm phiếu đã nộp. Khi 2 giám khảo cuối cùng nộp đồng thời trên PostgreSQL thật, giao dịch chạy tuần tự hóa trên dòng `interview`, đảm bảo **luôn** chuyển `interview.status = COMPLETED` và tính đúng `overallScore` (không bao giờ kẹt `NULL`).
 
-### US4 (P1) — Calibration
-- **S4.16** — *Given* đơn có cảnh báo lệch điểm, *When* HR hoặc Hiring Manager phòng ban ghi biên bản calibration (≥ 10 ký tự), *Then* cảnh báo được xem là đã xử lý (lưu người ghi, thời điểm) và đơn có thể sang Đề nghị nếu đạt các điều kiện khác.
-- **S4.17** — *Given* đơn không có cảnh báo, hoặc chưa đủ phiếu, *When* ghi biên bản, *Then* bị từ chối.
-- **S4.18** — *Given* đơn bị điểm liệt, *When* ghi biên bản, *Then* biên bản được lưu nhưng **không** gỡ điểm liệt.
+### US4 (P1) — Calibration (`D05`)
+- **S4.16** — *Given* đơn có `hasVarianceAlert = true`, *When* HR, Admin hoặc Hiring Manager đúng phòng ban (`departmentId != null`) ghi biên bản calibration ($\ge 10$ ký tự), *Then* lưu `calibrationNote`, `calibratedBy`, `calibratedAt`, ghi `audit_logs` và mở khóa chốt chặn lệch điểm.
+- **S4.17** — *Given* đơn chưa đủ phiếu hoặc không có cảnh báo, *When* ghi biên bản, *Then* bị từ chối (`CALIB_NOT_REQUIRED`).
+- **S4.18** — *Given* đơn bị điểm liệt (`isDisqualified = true`), *When* ghi biên bản, *Then* biên bản không bao giờ gỡ được `isDisqualified`.
 
 ### US5 (P2) — So sánh & xếp hạng ứng viên của Job
-- **S4.19** — *Given* Job có nhiều đơn đã chấm đủ, *When* HR mở màn hình so sánh, *Then* thấy bảng xếp hạng theo điểm tổng giảm dần, điểm trung bình từng tiêu chí, tô vàng ô có $\Delta \ge 2.0$, gắn nhãn điểm liệt; đơn chưa chấm đủ hiển thị "Đang chấm" và không lộ điểm.
+- **S4.19** — *Given* HR / Admin / HM đúng phòng ban mở `GET /api/jobs/:jobId/comparison`, *Then* trả bảng xếp hạng theo `overallScore` giảm dần, trung bình từng tiêu chí, tô cảnh báo ô $\Delta_i \ge 2.0$, gắn nhãn điểm liệt; đơn chưa đủ phiếu hiển thị trạng thái đang chấm và không lộ điểm.
+
+### US6 (P2 — Chặng 3) — Xuất PDF Biên Bản Tổng Hợp Đánh Giá Hội Đồng
+- **S4.20** — *Given* đơn đã hoàn tất 100% phiếu chấm (đã thoát Blind Lock), *When* HR, Admin hoặc HM đúng phòng ban gọi `GET /api/applications/:id/evaluation-report.pdf`, *Then* trả tệp PDF tiếng Việt đầy đủ (thông tin ứng viên, kết quả khớp CV–JD, ma trận điểm từng giám khảo × tiêu chí, độ lệch $\Delta_i$, Điểm liệt, Biên bản Calibration, trạng thái duyệt Offer & dấu thời gian kiểm toán). Nếu chưa thoát Blind Lock hoặc sai phòng ban $\implies$ từ chối `403`.
 
 ## Functional Requirements
-- **FR-401** Thuật toán chấm là hàm thuần, kết quả xác định với cùng đầu vào.
-- **FR-402** So sánh số thập phân chính xác (dùng đơn vị 0.5 → số nguyên hoặc Decimal), tránh sai số dấu phẩy động ở biên 2.0.
-- **FR-403** Blind Lock áp dụng ở tầng service cho mọi API trả về điểm (chi tiết đơn, kanban, so sánh).
+- **FR-401** Thuật toán chấm là hàm thuần (`scoring.engine.ts`), kết quả tất định.
+- **FR-402** Tính bằng đơn vị nửa điểm nguyên (`score * 2`), không sai số dấu phẩy động ở biên `2.0`.
+- **FR-403** Blind Lock áp dụng ở tầng service trên **mọi** API trả về điểm (`kanban`, `applications/:id`, `evaluations`, `comparison`, `evaluation-report.pdf`).
 
 ## Out of Scope
-Sửa/rút phiếu, chấm nhiều buổi, trọng số theo người phỏng vấn, chuẩn hoá điểm theo độ "khó tính" của giám khảo.
-
+Sửa/rút phiếu sau khi nộp, trọng số riêng theo từng giám khảo, chuẩn hóa điểm theo độ "khó tính" của giám khảo.

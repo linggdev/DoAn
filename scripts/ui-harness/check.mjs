@@ -1,13 +1,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { ROLE_FILES, RULES, runGlobalChecks } from './rules.mjs';
+import { ROLE_FILES, RULES, SHARED_FILES, runGlobalChecks } from './rules.mjs';
 
 const rootDir = process.cwd();
 const args = process.argv.slice(2);
 
+const includeSharedOnly = args.includes('--shared');
+const includeFull = args.includes('--full') || args.includes('--include-shared');
 let targetRoles = ['admin'];
+
 const roleIdx = args.indexOf('--role');
-if (args.includes('--all')) {
+if (includeSharedOnly) {
+  targetRoles = [];
+} else if (args.includes('--all') || args.includes('--full')) {
   targetRoles = Object.keys(ROLE_FILES);
 } else if (roleIdx !== -1 && args[roleIdx + 1]) {
   targetRoles = args[roleIdx + 1].split(',').map((r) => r.trim().toLowerCase());
@@ -21,6 +26,30 @@ for (const r of targetRoles) {
 }
 
 let totalErrors = 0;
+
+function checkSingleFile(relPath, ctx) {
+  const absPath = path.join(rootDir, relPath);
+  if (!fs.existsSync(absPath)) {
+    totalErrors++;
+    console.error(`[FAIL] missing-file -> ${relPath}`);
+    return;
+  }
+  const content = fs.readFileSync(absPath, 'utf8');
+  const lines = content.split(/\r?\n/);
+
+  let fileViolations = 0;
+  for (const rule of RULES) {
+    const hits = rule.check(relPath, content, lines, ctx);
+    for (const h of hits) {
+      totalErrors++;
+      fileViolations++;
+      console.error(`[FAIL] ${rule.id} -> ${relPath}:${h.line} :: ${h.message}`);
+    }
+  }
+  if (fileViolations === 0) {
+    console.log(`[PASS] ${relPath} (${RULES.length}/${RULES.length} static UI craft & integrity rules)`);
+  }
+}
 
 console.log('\n============================================================');
 console.log('  ATS UI CRAFT & HARNESS VERIFICATION');
@@ -42,7 +71,6 @@ for (const roleKey of targetRoles) {
   const cfg = ROLE_FILES[roleKey];
   console.log(`\n--- Role: ${cfg.label} ---`);
 
-  // Hallmark gradient & spec check
   const primaryAbs = path.join(rootDir, cfg.primaryFile);
   if (!fs.existsSync(primaryAbs)) {
     totalErrors++;
@@ -53,7 +81,9 @@ for (const roleKey of targetRoles) {
       console.log(`[PASS] role-hallmark-gradient (${cfg.primaryFile})`);
     } else {
       totalErrors++;
-      console.error(`[FAIL] role-hallmark-gradient -> ${cfg.primaryFile} thiếu gradient chuẩn (${cfg.heroGradient})`);
+      console.error(
+        `[FAIL] role-hallmark-gradient -> ${cfg.primaryFile} thiếu gradient chuẩn (${cfg.heroGradient})`,
+      );
     }
   }
 
@@ -74,27 +104,15 @@ for (const roleKey of targetRoles) {
   }
 
   for (const relPath of cfg.files) {
-    const absPath = path.join(rootDir, relPath);
-    if (!fs.existsSync(absPath)) {
-      totalErrors++;
-      console.error(`[FAIL] missing-file -> ${relPath}`);
-      continue;
-    }
-    const content = fs.readFileSync(absPath, 'utf8');
-    const lines = content.split(/\r?\n/);
+    checkSingleFile(relPath, cfg);
+  }
+}
 
-    let fileViolations = 0;
-    for (const rule of RULES) {
-      const hits = rule.check(relPath, content, lines, cfg);
-      for (const h of hits) {
-        totalErrors++;
-        fileViolations++;
-        console.error(`[FAIL] ${rule.id} -> ${relPath}:${h.line} :: ${h.message}`);
-      }
-    }
-    if (fileViolations === 0) {
-      console.log(`[PASS] ${relPath} (${RULES.length}/${RULES.length} static UI craft & unslop rules)`);
-    }
+// 3. Shared components check (--shared or --full / --include-shared)
+if (includeSharedOnly || includeFull) {
+  console.log('\n--- Shared Components & App Shell ---');
+  for (const relPath of SHARED_FILES) {
+    checkSingleFile(relPath, { primaryFile: null });
   }
 }
 

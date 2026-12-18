@@ -102,7 +102,7 @@ npx @animate-ui/cli@latest animate all
     * Nếu $S < \text{passScoreThreshold}$: Màu **Vàng cam (`#D97706`)**.
 
 ### 4.5. Bộ 3 Chuẩn Tương tác Bắt buộc trên Mọi Portal (`AGENTS.md` V2)
-* **Hero Banner Luminous theo Role:** Cấm màu đen gắt (`bg-slate-900`/`bg-slate-950`/`bg-black`). Dùng gradient sáng đặc trưng từng vai trò (`ADMIN`: Indigo→Violet→Blue; `HR`: Blue→Indigo→Cyan; `HIRING_MANAGER`: Emerald→Teal→Cyan; `INTERVIEWER`: Violet→Indigo→Purple; `CANDIDATE`: Sky→Indigo→Blue).
+* **Hero Banner Executive Zero-Purple theo Role:** Cấm màu đen gắt (`bg-slate-900`/`bg-slate-950`/`bg-black`) và cấm sắc tím (`violet-*`/`purple-*`). Dùng đúng 5 dải gradient chuẩn trong `scripts/ui-harness/rules.mjs`: `ADMIN`: `from-slate-700 via-slate-800 to-sky-800`; `HR`: `from-blue-700 via-sky-700 to-cyan-700`; `HIRING_MANAGER`: `from-emerald-600 via-teal-600 to-cyan-600`; `INTERVIEWER`: `from-teal-700 via-cyan-700 to-sky-700`; `CANDIDATE`: `from-sky-600 via-indigo-600 to-blue-600`.
 * **100% Isolated Action Modals (`AnimatedSpringDialog`):** Mọi thao tác Tạo/Sửa/Duyệt/Từ chối/Chấm điểm/Khóa tài khoản mở trong `AnimatedSpringDialog` (`guard-dialog.tsx`), cấm form bung inline hoặc modal tự chế `bg-slate-950`.
 * **Search Amber + `ModernSelect` + `TablePagination`:** Mọi bảng/danh sách phải có ô tìm kiếm + nút **Tìm kiếm** (`bg-amber-500 text-slate-950`), bộ lọc `ModernSelect` (`modern-select.tsx`) + nút đặt lại `RotateCcw`, và phân trang `TablePagination` (`table-pagination.tsx`) mặc định **`pageSize = 10`** (`10 / 20 / 50`).
 

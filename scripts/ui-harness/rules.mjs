@@ -48,7 +48,119 @@ export const ROLE_FILES = {
   },
 };
 
+export const SHARED_FILES = [
+  'frontend/src/App.tsx',
+  'frontend/src/components/modals/candidate-360-dialog.tsx',
+  'frontend/src/components/animate-ui/user-profile-menu.tsx',
+  'frontend/src/components/animate-ui/animated-sidebar.tsx',
+  'frontend/src/components/analytics/analytics-dashboard.tsx',
+  'frontend/src/components/logs/activity-log-archive.tsx',
+];
+
 const EMOJI_REGEX = /[\u{1F300}-\u{1FAFF}\u{23F0}-\u{23FF}\u{2600}-\u{27BF}]/u;
+
+/**
+ * Linear O(N) JSX opening-tag scanner that catches duplicate attributes on the same tag
+ * (e.g., two aria-label attributes causing TS17001) without catastrophic regex backtracking.
+ */
+function findDuplicateJsxAttrs(content) {
+  const hits = [];
+  const len = content.length;
+  let lineNum = 1;
+  let i = 0;
+
+  while (i < len) {
+    const ch = content[i];
+    if (ch === '\n') {
+      lineNum++;
+      i++;
+      continue;
+    }
+    if (ch === '<' && i + 1 < len && /[A-Za-z]/.test(content[i + 1])) {
+      // Only treat as JSX tag if preceded by JSX-compatible boundary (start, whitespace, (, {, [, =, :, ?, ,, ;, !, &, |, >)
+      const prevNonSpace = i > 0 ? content[i - 1] : '';
+      if (prevNonSpace && /[A-Za-z0-9_$)\]]/.test(prevNonSpace)) {
+        i++;
+        continue;
+      }
+      // Read tag name
+      let j = i + 1;
+      while (j < len && /[A-Za-z0-9._-]/.test(content[j])) j++;
+      if (j >= len || !/\s/.test(content[j])) {
+        i = j;
+        continue;
+      }
+
+      // Scan attributes until matching '>' at braceDepth === 0
+      const seen = new Map();
+      let braceDepth = 0;
+      let quote = null;
+      let curLine = lineNum;
+      let validTag = true;
+
+      while (j < len) {
+        const c = content[j];
+        if (c === '\n') curLine++;
+        if (quote) {
+          if (c === quote && content[j - 1] !== '\\') quote = null;
+          j++;
+          continue;
+        }
+        if (c === '"' || c === "'" || c === '`') {
+          quote = c;
+          j++;
+          continue;
+        }
+        if (c === '{') {
+          braceDepth++;
+          j++;
+          continue;
+        }
+        if (c === '}') {
+          if (braceDepth > 0) braceDepth--;
+          j++;
+          continue;
+        }
+        if (braceDepth === 0) {
+          if (c === '>') break;
+          if (c === '<' || c === ';') {
+            // Likely a TypeScript generic / comparison, not a JSX opening tag
+            validTag = false;
+            break;
+          }
+          if (/[A-Za-z]/.test(c) && /\s/.test(content[j - 1])) {
+            let k = j;
+            while (k < len && /[A-Za-z0-9:-]/.test(content[k])) k++;
+            let m = k;
+            while (m < len && (content[m] === ' ' || content[m] === '\t')) m++;
+            if (m < len && content[m] === '=' && content[m + 1] !== '=') {
+              const attrName = content.slice(j, k);
+              if (seen.has(attrName)) {
+                hits.push({
+                  line: curLine,
+                  message: `Thuộc tính JSX "${attrName}" bị khai báo lặp trên cùng thẻ (đã xuất hiện ở dòng ${seen.get(attrName)})`,
+                });
+              } else {
+                seen.set(attrName, curLine);
+              }
+              j = m + 1;
+              continue;
+            }
+          }
+        }
+        j++;
+      }
+
+      if (validTag && j < len && content[j] === '>') {
+        lineNum = curLine;
+        i = j + 1;
+        continue;
+      }
+    }
+    i++;
+  }
+  return hits;
+}
 
 /**
  * Extracts opening `<button ...>` attributes accurately even with `=>` arrows or multiline JSX expressions.
@@ -185,7 +297,7 @@ export const RULES = [
         /(?:SQL Server 1433|SSMS Sẵn Sàng|Dual-Sync SQL Server|Tra Cứu SSMS|ATS_Enterprise_DB|Magic Link|HTTP 40\d|\bS[1-5]\.\d)/;
       lines.forEach((l, i) => {
         const trimmed = l.trim();
-        if (trimmed.startsWith('//') || trimmed.startsWith('*')) return;
+        if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('{/*')) return;
         if (forbidden.test(l)) {
           hits.push({ line: i + 1, message: `Phát hiện thuật ngữ lỗi thời / nội bộ: ${trimmed.slice(0, 90)}` });
         }
@@ -289,6 +401,37 @@ export const RULES = [
           });
         }
       });
+      return hits;
+    },
+  },
+  {
+    id: 'no-duplicate-jsx-attr',
+    severity: 'error',
+    description: 'JSX Hygiene: Cấm khai báo lặp cùng một thuộc tính trên một thẻ JSX (ngăn lỗi TS17001)',
+    check(_filePath, content) {
+      return findDuplicateJsxAttrs(content);
+    },
+  },
+  {
+    id: 'no-swallowed-api-error',
+    severity: 'error',
+    description: 'Full-Stack Integrity: Cấm nuốt lỗi API im lặng (.catch(() => { /* rỗng */ })) khi gọi atsApi.*',
+    check(_filePath, content) {
+      if (!content.includes('atsApi.')) return [];
+      const hits = [];
+      const emptyCatchRegex =
+        /\.catch\(\s*\([^)]*\)\s*=>\s*(?:\{(?:\s|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*\}|undefined|null)\s*\)/g;
+      let match;
+      while ((match = emptyCatchRegex.exec(content)) !== null) {
+        const line = content.slice(0, match.index).split(/\r?\n/).length;
+        const lookback = content.slice(Math.max(0, match.index - 800), match.index);
+        if (lookback.includes('atsApi.')) {
+          hits.push({
+            line,
+            message: 'Phát hiện nuốt lỗi API im lặng (.catch rỗng) sau lời gọi atsApi — phải thông báo lỗi & rollback trạng thái minh bạch',
+          });
+        }
+      }
       return hits;
     },
   },

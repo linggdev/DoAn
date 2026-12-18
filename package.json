@@ -4,16 +4,26 @@
   "private": true,
   "description": "Internal Enterprise ATS & Candidate Evaluation Platform (Root Workspace)",
   "scripts": {
+    "setup": "node scripts/setup-machine.mjs",
+    "db:init": "npm --prefix backend run prisma:migrate && npm --prefix backend run seed",
     "dev": "npm --prefix frontend run dev",
     "dev:frontend": "npm --prefix frontend run dev",
     "dev:backend": "npm --prefix backend run start:dev",
     "build": "npm --prefix frontend run build && npm --prefix backend run build",
-    "test": "npm --prefix backend test -- --forceExit",
+    "test": "npm --prefix backend test",
     "seed": "npm --prefix backend run seed",
     "harness:ui": "node scripts/ui-harness/check.mjs",
     "harness:admin": "node scripts/ui-harness/check.mjs --role admin",
     "harness:hr": "node scripts/ui-harness/check.mjs --role hr",
-    "harness:hm": "node scripts/ui-harness/check.mjs --role hm"
+    "harness:hm": "node scripts/ui-harness/check.mjs --role hm",
+    "harness:interviewer": "node scripts/ui-harness/check.mjs --role interviewer",
+    "harness:candidate": "node scripts/ui-harness/check.mjs --role candidate",
+    "harness:shared": "node scripts/ui-harness/check.mjs --shared",
+    "harness:full": "node scripts/ui-harness/check.mjs --full",
+    "verify:phase1": "node scripts/phase-harness/verify-phase.mjs --phase 1",
+    "verify:phase2": "node scripts/phase-harness/verify-phase.mjs --phase 2",
+    "verify:phase3": "node scripts/phase-harness/verify-phase.mjs --phase 3",
+    "verify:phase4": "node scripts/phase-harness/verify-phase.mjs --phase 4",
+    "verify:phase5": "node scripts/phase-harness/verify-phase.mjs --phase 5"
   }
 }
-

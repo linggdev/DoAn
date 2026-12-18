@@ -29,12 +29,13 @@
 | **AC-HR-10** | Kho Nhật ký Tuyển dụng (`hr-logs`) | `activity-log-archive.tsx` cho `scope === 'HR'` dùng đồng bộ gradient `from-blue-700 via-sky-700 to-cyan-700` qua `RoleHeroBanner` (không `blur-2xl`, không tím). | Mở tab `Kho Nhật Ký` trong cổng HR |
 | **AC-HR-11** | Zero Purple & Clean Terminology | Toàn bộ `hr-portal.tsx` và `job-setup-view.tsx` có 0 class `violet-*`/`purple-*`, 0 `<Sparkles>`, 0 emoji UI, 0 chuỗi spec nội bộ (`S2.6`, `S2.8`, `S3.22`). | Harness (`unslop-no-purple-slop`, `unslop-no-emoji-icons`, `unslop-no-stale-db-or-jargon`) |
 | **AC-HR-12** | Cổng Tự động Harness, Build FE & Test BE | Tất cả lệnh `npm run harness:admin`, `npm run harness:hr`, `npm run build --prefix frontend` (`tsc -b && vite build`), `npm test --prefix backend` (`jest`) đều thoát mã `0` với 0 lỗi. | Chạy CLI và đối chiếu kết quả thực tế |
+| **AC-HR-13** | Đối sánh JD–CV Minh bạch, Talent Pool & Email Preview *(Chặng 2–4)* | Hồ sơ 360° hiển thị điểm khớp `matchScore`, 4 thanh thành phần, badge kỹ năng Khớp (xanh) / Thiếu (vàng-đỏ), cảnh báo `LOW_TEXT_SCAN` cho CV ảnh scan; tab `hr-talent-pool` tìm ứng viên theo kỹ năng/kinh nghiệm; mọi thao tác gửi thư mời `.ics`/Offer/từ chối mở `EmailPreviewDialog` cho HR xác nhận trước khi gửi thật. | Chặng 2 & Chặng 4: kiểm thử trên CV PDF 2 cột, DOCX & CV ảnh scan |
 
 ---
 
 ## 3. Kịch bản Kiểm thử Thủ công trên Trình duyệt (Dành cho Chủ đồ án)
 
-1. Đăng nhập với tài khoản HR: `hr.lead@ats.enterprise.vn` / `Password@123`.
+1. Đăng nhập với tài khoản HR: `hr@ats.local` / `Password@123`.
 2. **Hero Ocean-Blue 3 tầng:** Kiểm tra dải màu xanh dương–cyan (không tím, không đen gắt), cụm 2 nút `Mở Hộp Thư (.ics)` / `Xuất Ranking CSV`, thanh chuyển 6 phân hệ và 4 thẻ KPI chạy số mượt.
 3. **Bảng Kanban (`hr-kanban`):** Kéo thả 1 ứng viên hợp lệ và 1 trường hợp nhảy cóc để kiểm tra Guard Modal; mở `Cài đặt` trên thẻ ứng viên kiểm tra màu menu sạch sẽ; bấm `Kiểm tra Chốt tuyển Đồng thời` (icon khiên, không emoji).
 4. **Job & Định Biên (`hr-jobs`):** Kiểm tra nút tìm kiếm Amber, trạng thái phiếu dùng icon `<CheckCircle2>`/`<Clock>`, ngưỡng điểm chuẩn màu xanh dương `bg-blue-600`, và nhấn `Tab` qua các ô cấu hình vòng/tiêu chí để kiểm tra viền focus.

@@ -29,12 +29,13 @@
 | **AC-HM-10** | 5 Modal Thao tác Độc lập (`AnimatedSpringDialog`) | Modal Duyệt Offer, Yêu cầu điều chỉnh Offer, Tạo Định biên, Thiết kế Barem (`<Lock>`/`<Unlock>` thay `🔒`/`🔓`), và Ký Biên bản Hiệu chuẩn (`<CheckCircle2>` thay `✓`) đều dùng nút chính `bg-emerald-600 text-white` (trừ thu hồi phê duyệt) và mọi input/textarea có `focus:ring-2 focus:ring-emerald-500/20`. | Mở đủ 5 Modal và nhấn `Tab` kiểm tra focus |
 | **AC-HM-11** | Zero Emoji / Zero Purple / Complete Focus Coverage | 0 emoji/symbol (`✓`, `⏳`, `🔒`, `🔓`) còn sót (kể cả rule mở rộng `\u23F0-\u23FF`), 0 `<Sparkles>`, 0 `blur-2xl`/`blur-xl`, 0 class `violet-*`/`purple-*`, 0 `outline-none` thiếu `focus:ring-*`. | Harness (`unslop-no-emoji-icons`, `unslop-no-purple-slop`, `a11y-focus-ring`) |
 | **AC-HM-12** | Cổng Tự động Harness, Build FE & Test BE | Tất cả 5 lệnh `npm run harness:admin`, `npm run harness:hr`, `npm run harness:hm`, `npm run build --prefix frontend`, `npm test --prefix backend` đều thoát mã `0` với 0 lỗi. | Chạy CLI và đối chiếu kết quả thực tế |
+| **AC-HM-13** | Tích hợp Offer Decision & Cô lập Phòng ban Thật *(Chặng 3–4)* | Thao tác Duyệt / Yêu cầu chỉnh sửa / Thu hồi Offer gọi thật `PATCH /api/applications/:id/offer-decision` (không local-only, không nuốt lỗi API); không có tùy chọn lọc `"ALL"` xem phòng ban khác; không hiển thị nút sửa Barem trái RBAC Backend (`403`). | Chặng 3 & Chặng 4: kiểm thử E2E phòng Engineering vs Product |
 
 ---
 
 ## 3. Kịch bản Kiểm thử Thủ công trên Trình duyệt (Dành cho Chủ đồ án)
 
-1. Đăng nhập bằng tài khoản Hiring Manager Engineering: **`hm.eng@ats.enterprise.vn`** / **`Password@123`**.
+1. Đăng nhập bằng tài khoản Hiring Manager Engineering: **`hm.eng@ats.local`** / **`Password@123`**.
 2. **Hero Cockpit & 4 KPI:** Kiểm tra dải màu Emerald–Teal sáng sạch (không đốm blur, không `<Sparkles>`), 2 nút trên cùng bên phải và 4 KPI chạy số mượt.
 3. **Duyệt Offer (`hm-offers`):** Chuyển qua lại giữa *Thẻ Bento* và *Bảng Chi Tiết* bằng thanh tab trượt `AnimatedTabsList`, mở modal *Thẩm định & Phê duyệt Offer*, kiểm tra nút duyệt xanh Emerald và modal yêu cầu điều chỉnh có viền focus rõ.
 4. **Định biên & Barem (`hm-requisitions`):** Mở modal *Tạo Yêu Cầu Định Biên Mới* và *Cấu hình Barem (∑w=100%)* (thử cả Job đã có đơn ứng tuyển để thấy trạng thái khóa với icon `<Lock>` sắc nét và Job trống với `<Unlock>`).

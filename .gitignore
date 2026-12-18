@@ -1,6 +1,10 @@
 # Dependencies
 node_modules/
 **/node_modules/
+cv-service/.venv/
+.venv/
+**/__pycache__/
+*.pyc
 
 # Build outputs
 dist/
@@ -15,13 +19,18 @@ build/
 .env.*.local
 !.env.example
 
-# Uploaded files & runtime artifacts
-uploads/
-**/uploads/
+# Uploaded files & runtime artifacts (keep lightweight seed sample PDFs)
+uploads/*
+**/uploads/*
+!backend/uploads/sample-cv.pdf
+!backend/uploads/cv-*.pdf
 coverage/
 **/coverage/
 *.db
 *.db-journal
+
+# Archives & local temp
+*.zip
 
 # Logs & OS files
 *.log

@@ -1,17 +1,18 @@
 # Bản Thiết Kế Nâng Cấp Toàn Diện Đồ Án Internal Enterprise ATS — Phương Án C+ (Đồng Bộ Đề Cương ĐATN)
 
-- **Ngày lập:** 2026-12-13
+- **Ngày lập:** 2026-12-13 · **Cập nhật đồng bộ Cẩm nang #364 (Tổ 4):** 2026-12-17
 - **Đề tài:** Xây dựng hệ thống hỗ trợ tuyển dụng và quản lý đánh giá ứng viên (*Internal Enterprise ATS & Candidate Evaluation Management System*)
-- **Đơn vị đào tạo:** Khoa Công nghệ thông tin — Trường Đại học Đại Nam (ĐATN khóa K17, năm học 2026–2027)
+- **Đơn vị đào tạo:** Khoa Công nghệ thông tin — Trường Đại học Đại Nam (ĐATN khóa K17, năm học 2026–2027 · Tổ 4: Phần mềm Doanh nghiệp, TMĐT, Sự kiện & BI)
 - **Sinh viên thực hiện:** Nguyễn Đình Bảo Linh (`1771020417` — CNTT 17-09) · **GVHD:** ThS. Lê Thái Bảo
-- **Mốc tiến độ bắt buộc:**
-  - Nộp Đề cương ĐATN: `15/12/2026`
-  - Kiểm tra tiến độ 50–60% (khung ATS + mô-đun bóc tách CV PDF/DOCX & đối sánh JD): `11–15/01/2027`
-  - Đóng băng MVP trước Tết: `31/01/2027`
-  - Thực nghiệm 50 CV + kiểm thử phân quyền & viết Chương 4–5: `01–15/02/2027`
-  - Nộp Khoa kiểm soát chất lượng: `22/02/2027` · Nộp chính thức: `22/02–02/03/2027`
-  - Bảo vệ trước Hội đồng: `03–08/03/2027`
-- **Trạng thái tài liệu:** Đã qua kiểm định kiến trúc (Builder Check) — Chờ chủ đồ án phê duyệt thiết kế (Design Sign-Off)
+- **04 Cổng gác bắt buộc & Kỷ luật Tổ 4:**
+  - **Hàng tuần (trước 20:00 Chủ Nhật):** Nộp 3 minh chứng (Commit Git trải đều + Video chạy thật 60–90s + Báo cáo tuần) & họp Tổ 30 phút.
+  - **G1 — Nộp Đề cương ĐATN:** `15/12/2026` *(Đã hoàn thiện bản đồng bộ)*
+  - **G2 — Kiểm tra tiến độ 50–60%** (khung ATS + mô-đun bóc tách CV PDF/DOCX & đối sánh JD chạy thật): `11–15/01/2027`
+  - **Khóa 100% code Lõi MVP trước Tết:** `31/01/2027`
+  - **Thực nghiệm 50 CV + kiểm thử OWASP/Concurrency & viết Chương 4–5:** `01–15/02/2027`
+  - **G3 — Nộp Khoa kiểm soát chất lượng:** `22/02/2027` · **Nộp chính thức:** `22/02–02/03/2027`
+  - **G4 — Bảo vệ trước Hội đồng:** `03–08/03/2027` (+07 ngày chỉnh sửa sau bảo vệ)
+- **Trạng thái tài liệu:** Đã qua kiểm định kiến trúc (Builder Check) & đồng bộ Cẩm nang #364 — **Đã chốt (Approved)**
 
 ---
 
@@ -26,9 +27,10 @@ Mục tiêu của bản thiết kế **Phương án C+** là biến đồ án th
 ## 2. Mục Tiêu, Phi Mục Tiêu & Phản Mục Tiêu (Goals, Non-Goals, Anti-Goals)
 
 ### 2.1. Mục tiêu bắt buộc (Goals — gắn trực tiếp 5 Tiêu chí Đề cương)
-1. **Độ chính xác bóc tách CV & phát hiện trùng (`Tiêu chí 1 Đề cương`):**
+1. **Độ chính xác bóc tách CV & phát hiện trùng (`Tiêu chí 1 Đề cương` & Học phần 1 Cẩm nang):**
    - Hỗ trợ đầy đủ `.pdf` (bố cục 1 cột & 2 cột) và `.docx` (`<= 5 MB`), cả tiếng Việt và tiếng Anh.
-   - Đạt **Precision/Recall $\ge 90\%$** với thông tin liên hệ (Email, SĐT) và **$\ge 80\%$** với danh mục kỹ năng chuyên môn trên bộ dữ liệu kiểm thử chuẩn **50 CV giả lập + 12 JD**.
+   - Đạt **Precision/Recall $\ge 90\%$** (chuẩn Cẩm nang $\ge 92\%$, đích nội bộ **$\ge 95\%$**) với thông tin liên hệ (Email, SĐT) và **$\ge 80\%$** (chuẩn Cẩm nang $\ge 82\%$, đích nội bộ **$\ge 85\%$**) với danh mục kỹ năng chuyên môn trên bộ dữ liệu kiểm thử chuẩn **50 CV giả lập + 12 JD** — **báo cáo tách bạch F1 riêng từng nhóm (PDF 1 cột / PDF 2 cột / DOCX / Việt / Anh)** không gộp chung để che lỗi.
+   - Kèm **3 tệp CV PDF dạng ảnh phẳng toàn trang (không có text layer)** làm *"Ca lỗi trung thực"* (Mục 1.4 Cẩm nang): hệ thống phát hiện `LOW_TEXT_SCAN` và cảnh báo HR xem file gốc/nhập tay.
    - Phát hiện chính xác ứng viên từng tồn tại trong kho nhân tài (**Talent Pool** — `D09`), chặn nộp trùng cùng 1 Job (`409 Conflict`).
 2. **Minh bạch tuyệt đối bộ chấm độ khớp JD–CV (`Tiêu chí 2 Đề cương`):**
    - Không chấm điểm hộp đen: tách rõ 4 điểm thành phần theo trọng số cấu hình được bởi HR (`Kỹ năng bắt buộc`, `Kỹ năng cộng thêm`, `Kinh nghiệm/Học vấn`, `Độ tương đồng ngữ nghĩa`), hiển thị thẻ xanh (khớp) / vàng-đỏ (thiếu) và cho HR lọc, sắp xếp, ghi đè quyết định sàng lọc có lưu vết.
@@ -103,7 +105,8 @@ Mục tiêu của bản thiết kế **Phương án C+** là biến đồ án th
 d:\LapTrinh\DoAn\
 ├── backend/              # NestJS 11 + Prisma 6 + PostgreSQL 16 + Swagger + Jest/Supertest
 ├── cv-service/           # Python 3.11 (local py -3.10) + FastAPI + PyMuPDF + python-docx + Pytest
-├── datasets/             # Bộ 12 JD + 50 CV giả lập đa bố cục (1-col/2-col PDF, DOCX, VN/EN) + ground_truth.json
+├── datasets/             # Bộ 12 JD + 50 CV giả lập đa bố cục (1-col/2-col PDF, DOCX, VN/EN) + 3 CV ảnh scan + ground_truth.json
+├── benchmarks/           # Kết quả đo kiểm tái lập: *.csv gốc, biểu đồ *.png sắc nét, hardware_env.json (Checklist QC #3)
 ├── frontend/             # React 19 + Vite 6 + React Router v7 + TanStack Query v5 + Tailwind + Motion + Vitest
 ├── e2e/                  # Playwright E2E tests (5 vai trò + Public /careers & /track/:token)
 ├── scripts/ui-harness/   # Static UI Craft & Consistency Gate (quét toàn bộ frontend/src)
@@ -191,13 +194,13 @@ cv-service/
 │   │   ├── experience.py       # Phân tách mốc thời gian (MM/YYYY - Present/Hiện tại), tính tổng số năm kinh nghiệm không tính trùng khoảng thời gian giao nhau (interval merging!)
 │   │   └── education.py        # Bóc tách trình độ học vấn (Đại học/Cử nhân/Kỹ sư/Thạc sĩ/Chứng chỉ) & trường/chuyên ngành
 │   ├── ontology/
-│   │   └── skills_ontology.json # Từ điển chuẩn hóa kỹ năng CNTT & Kinh doanh (canonical, aliases VN/EN, category)
+│   │   └── skills_ontology.json # Từ điển chuẩn hóa kỹ năng CNTT & Kinh doanh (~300+ kỹ năng, phủ chắc JS↔JavaScript, Postgres↔PostgreSQL, K8s↔Kubernetes, ReactJS↔React, ...)
 │   └── matching/
 │       ├── semantic.py         # Hybrid Semantic Engine: TF-IDF (word 1-2 + char_wb 3-5) + Optional ONNX Multilingual MiniLM
 │       └── scorer.py           # Bộ chấm độ khớp giải thích được (4 thành phần có trọng số + explanation lines)
 ├── scripts/
-│   ├── generate_dataset.py     # Sinh tự động bộ chuẩn 12 JD + 50 CV (15 PDF 1 cột, 20 PDF 2 cột, 15 DOCX, Việt/Anh) + ground_truth.json
-│   └── evaluate_benchmark.py   # Chạy đo Precision/Recall/F1 + Latency p50/p95/p99 + so sánh TF-IDF vs Hybrid ONNX
+│   ├── generate_dataset.py     # Sinh tự động bộ chuẩn 12 JD + 50 CV (15 PDF 1 cột, 20 PDF 2 cột, 15 DOCX, Việt/Anh) + 3 CV ảnh scan + ground_truth.json
+│   └── evaluate_benchmark.py   # Đo Precision/Recall/F1 tách bạch theo từng nhóm bố cục + Latency p50/p95/p99 + NDCG@5/MRR so sánh TF-IDF vs Hybrid ONNX -> xuất vào benchmarks/
 └── tests/
     ├── test_pdf_2col.py
     ├── test_docx_parser.py
@@ -312,25 +315,34 @@ Chuyển đổi 6 God-file `*.module.ts` sang cấu trúc chuẩn NestJS:
 
 ---
 
-## 6. Lộ Trình Thực Thi 4 Chặng (Bám Sát Lịch ĐATN)
+## 6. Lộ Trình Thực Thi 5 Chặng (Đồng Bộ Cẩm Nang #364 & Lịch Báo Cáo Tổ 4)
 
-1. **Chặng 1 — Nền Tảng Sạch, Bảo Mật OWASP & Kiến Trúc Backend Modular *(Ưu tiên ngay)*:**
-   - Sửa build FE (`job-setup-view.tsx`), làm sạch Prisma PostgreSQL migration (16 bảng + constraints + indexes) & chuẩn hóa `seed.ts` + 4 file CV PDF thật.
-   - Refactor Backend modular (`controller/service/dto`), bật `ValidationPipe`, `helmet`, `throttler`, CORS, Swagger `/api/docs`.
-   - Vá 100% lỗ hổng bảo mật P0 (Auth register/refresh/logout, RBAC + department scope, stream CV có Auth + magic bytes PDF/DOCX, `audit_logs`, `SELECT ... FOR UPDATE` cho `D01/D03/D09/D12/S2.7`).
-   - Dọn open-handle leak Jest và bổ sung `supertest` E2E Security + Concurrency PostgreSQL thật.
-2. **Chặng 2 — Dịch Vụ Python `cv-service/` & Bộ Thực Nghiệm 50 CV *(Hoàn tất trước mốc kiểm tra 50–60% ngày `11–15/01/2027`)*:**
-   - Xây dựng `cv-service/` (FastAPI, PyMuPDF 1–2 cột, `python-docx`, Skill Ontology VN/EN, Interval Merging, Hybrid TF-IDF + Optional ONNX MiniLM) + Pytest + Dockerfile.
-   - Sinh bộ chuẩn **12 JD + 50 CV** (PDF 1 cột, PDF 2 cột, DOCX, Việt/Anh) + chạy `evaluate_benchmark.py` xác nhận vượt ngưỡng `90% / 80% / p95 <= 2.5s`.
-   - Tích hợp `cv-service` vào luồng Apply, Reparse, CV Screening & Talent Pool trên Backend + bổ sung API Email Preview/Confirm (`ics` RFC 5545), PDF Evaluation Report, Excel Analytics, Realtime SSE.
-3. **Chặng 3 — Tái Cấu Trúc Frontend Full-Stack 100% & Hoàn Thiện UI Craft 5 Vai Trò *(Trước Tết `31/01/2027`)*:**
-   - Kích hoạt `react-router-dom` v7 (`/careers`, `/jobs/:id`, `/track/:token`, 5 role portals) và `@tanstack/react-query` v5 + SSE (xóa hoàn toàn N+1 & 12+ nhánh local-only + plaintext password).
-   - Chia nhỏ monolith + `React.lazy` code-splitting (`< 350 KB`), `AppErrorBoundary`, Loading Skeleton, Mobile Drawer, Keyboard A11y.
-   - Bổ sung UI Đối sánh JD–CV minh bạch, Kho Nhân Tài (Talent Pool), Modal Xem trước Email, Split-screen xem PDF/DOCX thật, tải Biên bản PDF & Excel.
-   - Hoàn thiện Role `INTERVIEWER` & `CANDIDATE`, mở rộng UI Harness quét toàn codebase đạt **0 vi phạm**, đồng bộ toàn bộ tài liệu chuẩn (`AGENTS.md`, `DECISIONS.md`, `MASTER.md`, `README.md`, `errors.ts`).
-4. **Chặng 4 — Kiểm Chứng Toàn Diện, Đóng Gói & Hồ Sơ Bảo Vệ *(`01–22/02/2027`)*:**
-   - Hoàn thiện Playwright E2E 5 vai trò, chạy full benchmark 50 CV + API load test, thiết lập GitHub Actions CI + `docker-compose.yml` full-stack 1 lệnh.
-   - Xuất bộ tài liệu phục vụ bảo vệ: Bảng số liệu thực nghiệm (Chương 4–5), Checklist kiểm thử OWASP ASVS v4.0.3, Kịch bản Demo 10 phút từ lúc nộp CV PDF 2 cột đến khi chốt tuyển + tra cứu công khai, và Bộ 15 câu hỏi phản biện hội đồng.
+> **Nguyên tắc kỷ luật Tổ 4:** Chia commit Git đều mỗi tuần (Checklist QC #1); trước **20:00 Chủ Nhật hàng tuần** hoàn thành 3 minh chứng: (1) Commit Git chạy được, (2) Video demo thật 60–90s, (3) Báo cáo tiến độ tuần.
+
+1. **Chặng 1 (`17/12 – 20/12/2026` — Nền Tảng Sạch + Khóa Bảo Mật P0 + Mini-Prototype `cv-service/` 72h):**
+   - Sửa lỗi build Frontend (`job-setup-view.tsx`), làm sạch hoàn toàn Prisma PostgreSQL migration (16 bảng + `CHECK` + partial unique index + FK/GIN indexes) & chuẩn hóa `seed.ts` + file CV PDF thật.
+   - Đóng 100% lỗ hổng bảo mật P0 ngay lập tức: ép cứng `Role.CANDIDATE` tại `/auth/register`, gỡ `express.static('/uploads')`, tạo endpoint stream CV có Auth + kiểm tra magic bytes PDF/DOCX, gắn `@Roles` & `assertDepartmentScope` (chặn `HM.departmentId === null`) cho 7 API IDOR, bật `ConfigModule`, `ValidationPipe`, `helmet`, `@nestjs/throttler`, khóa `SELECT ... FOR UPDATE` (`D01/D03/D12/S2.7`).
+   - Dựng **Mini-Prototype `cv-service/`** chạy thật bằng Python (`py -3.10` / Docker `python:3.11-slim`): `PyMuPDF` đọc block PDF 2 cột, `python-docx` đọc bảng/đoạn DOCX, `LOW_TEXT_SCAN` cho CV ảnh phẳng, trích xuất Email/SĐT + Skill Ontology (có `JS/Postgres/K8s/ReactJS`), đối sánh JD–CV ra thẻ Khớp/Thiếu, sinh bộ khởi động **6 CV + 1 CV ảnh scan + 1 JD** & chạy PASS `pytest`.
+   - **Minh chứng nộp Chủ Nhật `20/12`:** Repo sạch build/test PASS + Video 60–90s chạy `cv-service` bóc tách PDF 2 cột, CV ảnh scan và API bảo mật.
+2. **Chặng 2 (`21/12 – 31/12/2026` — Bộ 50 CV + 12 JD, Tích Hợp `cv-service` Full & Talent Pool):**
+   - Hoàn thiện toàn bộ `cv-service/`: `experience.py` (Interval Merging), `education.py`, `skills_ontology.json` (~300+ kỹ năng CNTT & Kinh doanh), `semantic.py` (Hybrid TF-IDF + Optional ONNX Multilingual MiniLM) + `scorer.py` (4 thành phần giải thích được).
+   - Viết `generate_dataset.py` sinh **12 JD + 50 CV đa bố cục (Việt/Anh) + 3 CV ảnh scan** kèm `ground_truth.json` (có nhãn trích xuất + ma trận độ phù hợp `0/1/2` chống Ontology Leakage) và `evaluate_benchmark.py` xuất sơ bộ bảng F1 tách nhóm + `p95` vào `benchmarks/`.
+   - Tích hợp `cv-service` vào Backend (`Apply`, `Reparse`, `Talent Pool`, `Resume HTML Preview` cho DOCX) và hoàn thiện luồng `Candidate.userId` + `POST /api/applications/claim`.
+   - **Minh chứng nộp Chủ Nhật `27/12`:** Bộ 50 CV + 12 JD trên Git + Video 60–90s nộp CV PDF 2 cột & DOCX thấy ngay điểm khớp và thẻ kỹ năng Xanh/Vàng.
+3. **Chặng 3 (`01/01 – 15/01/2027` — Vượt Cổng G2 Kiểm Tra 50–60%: Backend Modular + Swagger + E2E PostgreSQL):**
+   - Refactor 6 God-file `*.module.ts` thành kiến trúc NestJS chuẩn (`controller/service/dto` + `class-validator`), bật **Swagger `/api/docs`**, bổ sung toàn bộ API khép local-only (`audit_logs`, `email_logs`, `refresh_tokens` rotation/logout, `offer` & `offer-decision`, `offer-response`, `emails/preview` & `emails/send` dùng `ics` RFC 5545, `evaluation-report.pdf`, `analytics/export.xlsx`, `events/stream` SSE, `health`).
+   - Dọn Jest open-handle leak (test `< 15s`) và xây dựng bộ **`supertest` Integration & Concurrency E2E trên PostgreSQL thật** (OWASP Security Matrix 5 vai trò × toàn bộ endpoint, thử nghiệm 10 request đồng thời `D12`, thử nghiệm 2 giám khảo cuối đồng thời `D03`).
+   - **Mốc Cổng G2 (`11–15/01/2027`):** Đạt 100% yêu cầu Kiểm tra tiến độ 50–60% (Thiết kế Chương 3 + Backend + `cv-service` + Benchmark sơ bộ + Swagger + E2E chạy thật).
+4. **Chặng 4 (`16/01 – 31/01/2027` — Khóa 100% Lõi MVP Trước Tết: Full-Stack Frontend 5 Vai Trò & 0 Lỗi UI Harness):**
+   - Kích hoạt `react-router-dom` v7 (`/careers`, `/jobs/:id`, `/track/:token` thuần `D15` không lộ dữ liệu nội bộ, `/login`, `/register`, 5 Role Portals) và `@tanstack/react-query` v5 + SSE (xóa hoàn toàn N+1 90 calls, xóa 12+ nhánh local-only, xóa mật khẩu plaintext khỏi `localStorage`).
+   - Tách nhỏ monolith (`<= 500` dòng/file) + `React.lazy` code-splitting (`< 350 KB` initial bundle), `AppErrorBoundary`, Loading Skeleton, `isSubmitting`, Mobile Drawer, Keyboard A11y (`KeyboardSensor`, `ModernSelect` arrows, `AnimatedSpringDialog`).
+   - Hoàn thiện giao diện 3 màn nổi bật: Đối sánh JD–CV minh bạch + cảnh báo `LOW_TEXT_SCAN`, Tab Kho Nhân Tài (`Talent Pool`), Modal Xem Trước & Xác Nhận Email `.ics`, Split-Screen xem PDF/DOCX song song Scorecard + tải PDF Biên bản Hội đồng + Excel Analytics.
+   - Nâng cấp Role `INTERVIEWER` & `CANDIDATE`, mở rộng `scripts/ui-harness/` quét 100% codebase đạt **0 violations**, đồng bộ toàn bộ tài liệu chuẩn (`AGENTS.md`, `DECISIONS.md`, `MASTER.md`, `README.md`, `errors.ts`, `setup_database_ssms.sql`).
+   - **Mốc Khóa MVP (`31/01/2027`):** Đóng băng tính năng lõi trước Tết Đinh Mùi (`06/02/2027`).
+5. **Chặng 5 (`01/02 – 08/03/2027` — Thực Nghiệm Định Lượng, Kiểm Soát Chất Lượng G3 & Bảo Vệ G4):**
+   - Chạy toàn bộ bộ đo thực nghiệm tái lập lưu vào `benchmarks/`: `evaluate_benchmark.py` (50 CV + 12 JD, tách nhóm 1 cột / 2 cột / DOCX / Việt / Anh + đối chứng `TF-IDF` vs `Hybrid ONNX` theo `NDCG@5`, `MRR`, `Spearman ρ`, `F1`, `p50/p95/p99` + biểu đồ PNG + `hardware_env.json`) và API Load Test (`autocannon`).
+   - Hoàn thiện Playwright E2E xuyên suốt 5 vai trò (bao gồm kiểm chứng F12 Network Blind Lock) + `docker-compose.yml` full-stack 1 lệnh + GitHub Actions CI.
+   - Xuất bộ hồ sơ bảo vệ (đáp ứng 6 điều kiện QC Khoa `22/02/2027`): Bảng số liệu & phân tích 3–5 ca lỗi thực tế cho Chương 4–5, Checklist OWASP ASVS v4.0.3, **Kịch bản Demo 60 giây + Video dự phòng 90 giây**, 12 Slide thuyết trình & Bộ giải đáp 05+ câu hỏi phản biện Hội đồng (`03–08/03/2027`).
 
 ---
 
