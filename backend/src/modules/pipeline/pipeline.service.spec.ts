@@ -6,6 +6,8 @@ import {
   Role,
   StageCode,
 } from '@prisma/client';
+import * as fs from 'fs';
+import * as path from 'path';
 import { CandidateService } from '../candidate/candidate.module';
 import { PipelineService } from './pipeline.module';
 
@@ -208,18 +210,26 @@ describe('Spec 003 — Apply, Deduplication, State Machine Guards & Concurrency 
     };
 
     const mail: any = { sendInterviewInvite: jest.fn(async () => undefined) };
+    const auditRecords: any[] = [];
+    const audit: any = {
+      record: jest.fn(async (entry: any) => {
+        auditRecords.push(entry);
+      }),
+    };
     const candidateService = new CandidateService(prisma);
-    const pipelineService = new PipelineService(prisma, mail);
+    const pipelineService = new (PipelineService as any)(prisma, mail, audit) as PipelineService;
 
     return {
       candidateService,
       pipelineService,
+      prisma,
       requisition,
       job,
       candidates,
       applications,
       interviews,
       logs,
+      auditRecords,
     };
   }
 
@@ -270,11 +280,13 @@ describe('Spec 003 — Apply, Deduplication, State Machine Guards & Concurrency 
       fullName: 'Ứng viên 1',
       email: 'u1@mail.com',
       phone: '0900000001',
+      resumeUrl: '/uploads/u1.pdf',
     });
     const a2 = await candidateService.applyToJob(1, {
       fullName: 'Ứng viên 2',
       email: 'u2@mail.com',
       phone: '0900000002',
+      resumeUrl: '/uploads/u2.pdf',
     });
 
     // S3.9: Nhảy cóc từ APPLIED (1) sang INTERVIEW (3) -> chặn GUARD_NOT_NEXT_STAGE
@@ -375,10 +387,12 @@ describe('Spec 003 — Apply, Deduplication, State Machine Guards & Concurrency 
       const c1 = await candidateService.applyToJob(1, {
         fullName: 'Cand 1',
         email: 'c1@mail.com',
+        resumeUrl: '/uploads/c1.pdf',
       });
       const c2 = await candidateService.applyToJob(1, {
         fullName: 'Cand 2',
         email: 'c2@mail.com',
+        resumeUrl: '/uploads/c2.pdf',
       });
 
       // Đặt cả 2 ứng viên ở vòng OFFER (stageId = 4) đã được HM duyệt Offer
@@ -518,6 +532,99 @@ describe('Spec 003 — Apply, Deduplication, State Machine Guards & Concurrency 
     const tScreening = await pipelineService.trackByToken('660e8400-e29b-41d4-a716-446655440000');
     expect(tApplied.publicStatus).toBe(tScreening.publicStatus);
     expect(tApplied.description).toBe(tScreening.description);
+  });
+
+  it('Task 5 CV Upload & Authenticated Stream: bắt buộc có CV, gắn Candidate.userId, chuyển P2002 thành 409, phân quyền stream CV & ghi audit CV_RESUME_VIEW', async () => {
+    const { candidateService, pipelineService, prisma, candidates, applications, auditRecords } =
+      createMockPipelineEnv(2);
+
+    const candOwner = {
+      id: 50,
+      email: 'owner@dev.vn',
+      fullName: 'Chủ Hồ Sơ',
+      role: Role.CANDIDATE,
+      departmentId: null,
+    };
+    const candOther = {
+      id: 51,
+      email: 'other@dev.vn',
+      fullName: 'Ứng Viên Khác',
+      role: Role.CANDIDATE,
+      departmentId: null,
+    };
+
+    // Không có resumeUrl -> 400 APPLY_INVALID_FILE (không sinh URL giả sample-cv-*.pdf)
+    await expect(
+      candidateService.applyToJob(1, {
+        fullName: 'No Resume',
+        email: 'noresume@dev.vn',
+      }),
+    ).rejects.toMatchObject({ code: 'APPLY_INVALID_FILE', status: 400 });
+
+    // Tạo file PDF thật tạm trong UPLOAD_DIR để test stream
+    const uploadDir = path.resolve(process.cwd(), process.env.UPLOAD_DIR || './uploads');
+    fs.mkdirSync(uploadDir, { recursive: true });
+    const tempFile = `test-stream-${Date.now()}.pdf`;
+    const tempAbs = path.join(uploadDir, tempFile);
+    fs.writeFileSync(tempAbs, Buffer.from('%PDF-1.7\n%%EOF', 'ascii'));
+
+    try {
+      const applied = await (candidateService.applyToJob as any)(
+        1,
+        {
+          fullName: 'Chủ Hồ Sơ',
+          email: 'owner@dev.vn',
+          phone: '0911222333',
+          resumeUrl: `/uploads/${tempFile}`,
+          resumeOriginalName: 'cv-goc.pdf',
+          resumeMimeType: 'application/pdf',
+        },
+        candOwner,
+      );
+
+      expect(candidates[0].userId).toBe(candOwner.id);
+      expect(applications[0].resumeOriginalName).toBe('cv-goc.pdf');
+      expect(applications[0].resumeMimeType).toBe('application/pdf');
+
+      // Prisma P2002 khi race condition nộp trùng -> 409 APPLY_DUPLICATE_JOB
+      prisma.application.create.mockRejectedValueOnce({ code: 'P2002' });
+      await expect(
+        (candidateService.applyToJob as any)(1, {
+          fullName: 'Race Candidate',
+          email: 'race@dev.vn',
+          resumeUrl: `/uploads/${tempFile}`,
+        }),
+      ).rejects.toMatchObject({ code: 'APPLY_DUPLICATE_JOB', status: 409 });
+
+      // Stream CV: Candidate khác bị chặn 403 RBAC_SCOPE_DENIED
+      await expect(
+        (pipelineService as any).getApplicationResumeFile(applied.applicationId, candOther),
+      ).rejects.toMatchObject({ code: 'RBAC_SCOPE_DENIED', status: 403 });
+
+      // Stream CV: Chính chủ Candidate xem được & ghi audit CV_RESUME_VIEW
+      const fileInfo = await (pipelineService as any).getApplicationResumeFile(
+        applied.applicationId,
+        candOwner,
+      );
+      expect(fileInfo.absPath).toBe(tempAbs);
+      expect(fileInfo.mimeType).toBe('application/pdf');
+      expect(
+        auditRecords.some(
+          (r) =>
+            r.action === 'CV_RESUME_VIEW' &&
+            r.actorId === candOwner.id &&
+            r.entityId === applied.applicationId,
+        ),
+      ).toBe(true);
+
+      // Path traversal defense: ../../package.json -> basename chỉ tìm package.json trong UPLOAD_DIR -> 404
+      applications[0].resumeUrl = '/uploads/../../package.json';
+      await expect(
+        (pipelineService as any).getApplicationResumeFile(applied.applicationId, hrActor),
+      ).rejects.toMatchObject({ status: 404 });
+    } finally {
+      if (fs.existsSync(tempAbs)) fs.unlinkSync(tempAbs);
+    }
   });
 });
 

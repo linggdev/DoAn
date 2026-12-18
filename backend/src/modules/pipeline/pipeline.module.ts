@@ -4,10 +4,13 @@ import {
   Get,
   Injectable,
   Module,
+  Optional,
   Param,
   ParseIntPipe,
   Patch,
   Post,
+  Res,
+  StreamableFile,
 } from '@nestjs/common';
 import {
   ApplicationStatus,
@@ -17,6 +20,10 @@ import {
   Role,
   StageCode,
 } from '@prisma/client';
+import { Response } from 'express';
+import * as fs from 'fs';
+import * as path from 'path';
+import { AuditWriterService } from '../../shared/audit/audit-writer.service';
 import { AuthenticatedUser, CurrentUser, Public, Roles } from '../../shared/auth/auth-guards';
 import {
   assertDepartmentScope,
@@ -34,6 +41,7 @@ export class PipelineService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly mail: MailService,
+    @Optional() private readonly audit?: AuditWriterService,
   ) {}
 
   async getKanban(jobId: number, actor?: AuthenticatedUser) {
@@ -246,6 +254,83 @@ export class PipelineService {
       : app;
 
     return actor ? stripSensitiveSalary(actor.role, safeApp) : safeApp;
+  }
+
+  async getApplicationResumeFile(
+    applicationId: number,
+    actor: AuthenticatedUser,
+  ): Promise<{ absPath: string; fileName: string; mimeType: string }> {
+    const app = await this.prisma.application.findUnique({
+      where: { id: applicationId },
+      include: {
+        candidate: true,
+        job: { include: { requisition: true } },
+        interviews: {
+          where: { status: { not: InterviewStatus.CANCELLED } },
+          include: { participants: true },
+          orderBy: { createdAt: 'desc' },
+        },
+      },
+    });
+    if (!app) {
+      throw new DomainError('APP_NOT_FOUND', 'Không tìm thấy đơn ứng tuyển', 404);
+    }
+
+    if (actor.role === Role.HIRING_MANAGER) {
+      assertDepartmentScope(actor, app.job.requisition.departmentId);
+    } else if (actor.role === Role.INTERVIEWER) {
+      const isParticipant = app.interviews.some((iv) =>
+        iv.participants.some((p) => p.interviewerId === actor.id),
+      );
+      if (!isParticipant) {
+        throw new DomainError(
+          'RBAC_SCOPE_DENIED',
+          'Bạn không thuộc hội đồng phỏng vấn của hồ sơ này',
+          403,
+        );
+      }
+    } else if (actor.role === Role.CANDIDATE) {
+      if (app.candidate.userId !== actor.id) {
+        throw new DomainError(
+          'RBAC_SCOPE_DENIED',
+          'Bạn chỉ được phép xem CV thuộc hồ sơ của chính mình',
+          403,
+        );
+      }
+    } else if (actor.role !== Role.ADMIN && actor.role !== Role.HR) {
+      throw new DomainError('RBAC_FORBIDDEN', 'Bạn không có quyền xem tệp CV này', 403);
+    }
+
+    const uploadDir = path.resolve(process.cwd(), process.env.UPLOAD_DIR || './uploads');
+    const safeFileName = path.basename(app.resumeUrl || '');
+    if (!safeFileName || safeFileName === '.' || safeFileName === '..') {
+      throw new DomainError('RESUME_FILE_NOT_FOUND', 'Không tìm thấy tệp CV', 404);
+    }
+    const absPath = path.resolve(uploadDir, safeFileName);
+    if (!absPath.startsWith(uploadDir + path.sep) || !fs.existsSync(absPath)) {
+      throw new DomainError('RESUME_FILE_NOT_FOUND', 'Không tìm thấy tệp CV trên máy chủ', 404);
+    }
+
+    const ext = path.extname(safeFileName).toLowerCase();
+    const mimeType =
+      app.resumeMimeType ||
+      (ext === '.docx'
+        ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+        : 'application/pdf');
+    const fileName = path
+      .basename(app.resumeOriginalName || safeFileName)
+      .replace(/[\r\n"\\]/g, '_');
+
+    await this.audit?.record({
+      actorId: actor.id,
+      actorRole: actor.role,
+      action: 'CV_RESUME_VIEW',
+      entityType: 'Application',
+      entityId: app.id,
+      departmentId: app.job.requisition.departmentId,
+    });
+
+    return { absPath, fileName, mimeType };
   }
 
   /**
@@ -845,6 +930,23 @@ export class PipelineController {
       candidateName: app.candidate.fullName,
       resumeUrl: app.resumeUrl,
     };
+  }
+
+  @Roles(Role.ADMIN, Role.HR, Role.HIRING_MANAGER, Role.INTERVIEWER, Role.CANDIDATE)
+  @Get('applications/:id/resume/file')
+  async streamApplicationResume(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() user: AuthenticatedUser,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<StreamableFile> {
+    const { absPath, fileName, mimeType } = await this.service.getApplicationResumeFile(id, user);
+    res.set({
+      'Content-Type': mimeType,
+      'Content-Disposition': `inline; filename="${fileName}"`,
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'private, no-store',
+    });
+    return new StreamableFile(fs.createReadStream(absPath));
   }
 
   @Roles(Role.ADMIN, Role.HR)
