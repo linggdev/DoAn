@@ -9,6 +9,7 @@ import {
   StageCode,
 } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
+import { computeScorecard } from '../src/modules/evaluation/scoring.engine';
 
 const prisma = new PrismaClient();
 
@@ -27,7 +28,7 @@ async function main() {
     create: { name: 'Product & Design' },
   });
 
-  // 2. Users (5 tài khoản chuẩn cho 4 vai trò nội bộ)
+  // 2. Users (5 tài khoản chuẩn cho 4 vai trò nội bộ + 1 tài khoản CANDIDATE)
   const admin = await prisma.user.upsert({
     where: { email: 'admin@ats.local' },
     update: {},
@@ -94,7 +95,7 @@ async function main() {
   });
 
   // Tài khoản mẫu CANDIDATE (khớp 100% với Frontend store.ts & Spec 001/005)
-  await prisma.user.upsert({
+  const candUser = await prisma.user.upsert({
     where: { email: 'tuan.nguyen@dev.vn' },
     update: {},
     create: {
@@ -122,6 +123,7 @@ async function main() {
       title: 'Senior Backend Engineer (Node.js / NestJS)',
       headcount: 2,
       filledCount: 0,
+      salaryRange: '35.000.000 - 50.000.000 VNĐ',
       status: RequisitionStatus.APPROVED,
     },
   });
@@ -135,6 +137,17 @@ async function main() {
       requirements: '3+ năm kinh nghiệm TypeScript, NestJS, PostgreSQL, Prisma ORM.',
       salaryRange: '35.000.000 - 50.000.000 VNĐ',
       passScoreThreshold: 3.5,
+      matchingConfigJson: {
+        requiredSkills: ['TypeScript', 'NestJS', 'PostgreSQL', 'Prisma'],
+        preferredSkills: ['Docker', 'Redis', 'Kubernetes'],
+        minYearsExperience: 3,
+        weights: {
+          requiredSkills: 45,
+          preferredSkills: 15,
+          experience: 20,
+          semantic: 20,
+        },
+      },
       status: JobStatus.PUBLISHED,
     },
   });
@@ -182,34 +195,87 @@ async function main() {
     },
   });
 
-  // 4. Ứng viên mẫu ở các trạng thái khác nhau để Demo ngay lập tức
+  // 4. Ứng viên mẫu liên kết tài khoản Candidate & tính điểm bằng Scorecard Engine chuẩn
   const cand1 = await prisma.candidate.create({
     data: {
+      userId: candUser.id,
       fullName: 'Nguyễn Quốc Tuấn',
-      email: 'tuan.nguyen@candidate.vn',
+      email: 'tuan.nguyen@dev.vn',
       phone: '0901234567',
-      resumeUrl: '/uploads/sample-cv.pdf',
+      resumeUrl: '/uploads/cv-nguyen-quoc-tuan.pdf',
+      extractedSkills: ['TypeScript', 'NestJS', 'PostgreSQL', 'Prisma', 'Docker'],
+      yearsExperience: 4,
     },
   });
+
+  const int1Scores: Record<number, number> = {
+    [c1.id]: 4.5,
+    [c2.id]: 5.0,
+    [c3.id]: 4.0,
+  };
+  const int2Scores: Record<number, number> = {
+    [c1.id]: 4.0,
+    [c2.id]: 2.5,
+    [c3.id]: 4.0,
+  };
+
+  // Tính bằng computeScorecard: 0.50*4.25 + 0.30*3.75 + 0.20*4.00 = 4.05, Δ(c2) = 2.5 => hasVarianceAlert = true
+  const computed = computeScorecard(
+    [
+      { id: c1.id, weightPercent: c1.weightPercent, isKnockout: c1.isKnockout },
+      { id: c2.id, weightPercent: c2.weightPercent, isKnockout: c2.isKnockout },
+      { id: c3.id, weightPercent: c3.weightPercent, isKnockout: c3.isKnockout },
+    ],
+    [
+      { interviewerId: int1.id, scores: int1Scores },
+      { interviewerId: int2.id, scores: int2Scores },
+    ],
+  );
 
   const app1 = await prisma.application.create({
     data: {
       jobId: job.id,
       candidateId: cand1.id,
       currentStageId: createdStages.INTERVIEW,
-      resumeUrl: '/uploads/sample-cv.pdf',
-      overallScore: 3.95,
-      hasVarianceAlert: true, // Có lệch điểm Δ = 2.5 ở tiêu chí 2 để demo Calibration!
-      isDisqualified: false,
+      resumeUrl: '/uploads/cv-nguyen-quoc-tuan.pdf',
+      resumeOriginalName: 'cv-nguyen-quoc-tuan.pdf',
+      resumeMimeType: 'application/pdf',
+      overallScore: computed.overallScore,
+      hasVarianceAlert: computed.hasVarianceAlert,
+      isDisqualified: computed.isDisqualified,
       status: ApplicationStatus.ACTIVE,
     },
   });
 
   await prisma.applicationLog.createMany({
     data: [
-      { applicationId: app1.id, fromStageId: null, toStageId: createdStages.APPLIED, note: 'Ứng viên nộp CV' },
-      { applicationId: app1.id, fromStageId: createdStages.APPLIED, toStageId: createdStages.SCREENING, changedBy: hr.id, note: 'CV đạt yêu cầu' },
-      { applicationId: app1.id, fromStageId: createdStages.SCREENING, toStageId: createdStages.INTERVIEW, changedBy: hr.id, note: 'Xếp lịch phỏng vấn hội đồng' },
+      {
+        applicationId: app1.id,
+        fromStageId: null,
+        toStageId: createdStages.APPLIED,
+        note: 'Ứng viên nộp CV',
+      },
+      {
+        applicationId: app1.id,
+        fromStageId: createdStages.APPLIED,
+        toStageId: createdStages.SCREENING,
+        changedBy: hr.id,
+        note: 'CV đạt yêu cầu',
+      },
+      {
+        applicationId: app1.id,
+        fromStageId: createdStages.SCREENING,
+        toStageId: createdStages.TEST,
+        changedBy: hr.id,
+        note: 'Hoàn thành bài Test kỹ thuật đạt yêu cầu',
+      },
+      {
+        applicationId: app1.id,
+        fromStageId: createdStages.TEST,
+        toStageId: createdStages.INTERVIEW,
+        changedBy: hr.id,
+        note: 'Xếp lịch phỏng vấn hội đồng',
+      },
     ],
   });
 
@@ -239,9 +305,9 @@ async function main() {
       overallComment: 'Nắm rất chắc ACID Transaction và State Machine.',
       scores: {
         create: [
-          { criteriaId: c1.id, score: 4.5, comment: 'Thiết kế schema tốt' },
-          { criteriaId: c2.id, score: 5.0, comment: 'Xử lý race condition xuất sắc' },
-          { criteriaId: c3.id, score: 4.0, comment: 'Trình bày mạch lạc' },
+          { criteriaId: c1.id, score: int1Scores[c1.id], comment: 'Thiết kế schema tốt' },
+          { criteriaId: c2.id, score: int1Scores[c2.id], comment: 'Xử lý race condition xuất sắc' },
+          { criteriaId: c3.id, score: int1Scores[c3.id], comment: 'Trình bày mạch lạc' },
         ],
       },
     },
@@ -255,15 +321,24 @@ async function main() {
       overallComment: 'Kiến trúc tốt nhưng phần thuật toán cần thảo luận thêm.',
       scores: {
         create: [
-          { criteriaId: c1.id, score: 4.0, comment: 'Ổn' },
-          { criteriaId: c2.id, score: 2.5, comment: 'Cần tối ưu thêm (Lệch 2.5 điểm so với GK1)' },
-          { criteriaId: c3.id, score: 4.0, comment: 'Hợp văn hóa' },
+          { criteriaId: c1.id, score: int2Scores[c1.id], comment: 'Ổn' },
+          {
+            criteriaId: c2.id,
+            score: int2Scores[c2.id],
+            comment: 'Cần tối ưu thêm (Lệch 2.5 điểm so với GK1)',
+          },
+          { criteriaId: c3.id, score: int2Scores[c3.id], comment: 'Hợp văn hóa' },
         ],
       },
     },
   });
 
-  console.log('Seed completed successfully! Default password: Password@123', { admin: admin.email });
+  console.log('Seed completed successfully! Default password: Password@123', {
+    admin: admin.email,
+    overallScore: computed.overallScore,
+    hasVarianceAlert: computed.hasVarianceAlert,
+    isDisqualified: computed.isDisqualified,
+  });
 }
 
 main()
@@ -274,4 +349,3 @@ main()
   .finally(async () => {
     await prisma.$disconnect();
   });
-

@@ -1,4 +1,4 @@
-// Nguồn sự thật về dữ liệu — 13 bảng (xem docs/data-model.md, docs/DECISIONS.md)
+// Nguồn sự thật về dữ liệu — 16 bảng (xem docs/data-model.md, docs/DECISIONS.md)
 generator client {
   provider = "prisma-client-js"
 }
@@ -61,6 +61,31 @@ enum Recommendation {
   STRONG_HIRE
   HIRE
   NO_HIRE
+  STRONG_NO_HIRE
+}
+
+enum CvParseStatus {
+  PENDING
+  PARSED
+  LOW_TEXT_SCAN
+  FAILED
+}
+
+enum OfferApprovalStatus {
+  PENDING
+  APPROVED
+  REVISION_REQUESTED
+}
+
+enum CandidateOfferResponse {
+  PENDING
+  ACCEPTED
+  DECLINED
+}
+
+enum EmailStatus {
+  SENT
+  FAILED
 }
 
 // ───────────── Module: auth ─────────────
@@ -95,7 +120,13 @@ model User {
   evaluations        Evaluation[]
   approvedOffers     Application[]          @relation("OfferApprover")
   calibrations       Application[]          @relation("Calibrator")
+  candidateProfile   Candidate?
+  auditLogs          AuditLog[]
+  sentEmails         EmailLog[]
+  refreshTokens      RefreshToken[]
 
+  @@index([role, status])
+  @@index([departmentId])
   @@map("users")
 }
 
@@ -107,6 +138,8 @@ model JobRequisition {
   title        String
   headcount    Int
   filledCount  Int               @default(0) @map("filled_count")
+  salaryRange  String?           @map("salary_range")
+  decisionNote String?           @map("decision_note")
   status       RequisitionStatus @default(PENDING)
   createdAt    DateTime          @default(now()) @map("created_at")
 
@@ -115,6 +148,8 @@ model JobRequisition {
   job        Job?
 
   @@index([status])
+  @@index([departmentId])
+  @@index([requestedBy])
   @@map("job_requisitions")
 }
 
@@ -126,10 +161,11 @@ model Job {
   requirements       String
   salaryRange        String?   @map("salary_range")
   passScoreThreshold Decimal   @default(3.50) @map("pass_score_threshold") @db.Decimal(3, 2)
+  matchingConfigJson Json?     @map("matching_config_json")
   status             JobStatus @default(DRAFT)
   createdAt          DateTime  @default(now()) @map("created_at")
 
-  requisition  JobRequisition      @relation(fields: [requisitionId], references: [id])
+  requisition  JobRequisition       @relation(fields: [requisitionId], references: [id])
   stages       JobStage[]
   criteria     ScorecardCriterion[]
   applications Application[]
@@ -172,14 +208,20 @@ model ScorecardCriterion {
 
 // ───────────── Module: candidate ─────────────
 model Candidate {
-  id        Int      @id @default(autoincrement())
-  email     String   @unique // đã chuẩn hoá lowercase (D09)
-  phone     String?  // đã chuẩn hoá chỉ chữ số (D09)
-  fullName  String   @map("full_name")
-  resumeUrl String   @map("resume_url") // CV mới nhất
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
+  id               Int      @id @default(autoincrement())
+  userId           Int?     @unique @map("user_id")
+  email            String   @unique // đã chuẩn hoá lowercase (D09)
+  phone            String?  // đã chuẩn hoá chỉ chữ số (D09)
+  fullName         String   @map("full_name")
+  resumeUrl        String   @map("resume_url") // CV mới nhất
+  extractedSkills  String[] @default([]) @map("extracted_skills")
+  yearsExperience  Float?   @map("years_experience")
+  educationLevel   String?  @map("education_level")
+  latestParsedJson Json?    @map("latest_parsed_json")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
 
+  user         User?         @relation(fields: [userId], references: [id], onDelete: SetNull)
   applications Application[]
 
   @@index([phone])
@@ -188,23 +230,35 @@ model Candidate {
 
 // ───────────── Module: pipeline ─────────────
 model Application {
-  id               Int               @id @default(autoincrement())
-  jobId            Int               @map("job_id")
-  candidateId      Int               @map("candidate_id")
-  currentStageId   Int               @map("current_stage_id")
-  resumeUrl        String            @map("resume_url") // snapshot CV lúc nộp (D09)
-  trackingToken    String            @unique @default(uuid()) @map("tracking_token") @db.Uuid
-  cvReviewJson     Json?             @map("cv_review_json")
-  overallScore     Decimal?          @map("overall_score") @db.Decimal(3, 2)
-  hasVarianceAlert Boolean           @default(false) @map("has_variance_alert")
-  isDisqualified   Boolean           @default(false) @map("is_disqualified")
-  calibrationNote  String?           @map("calibration_note")
-  calibratedBy     Int?              @map("calibrated_by")
-  calibratedAt     DateTime?         @map("calibrated_at")
-  offerApprovedBy  Int?              @map("offer_approved_by")
-  offerApprovedAt  DateTime?         @map("offer_approved_at")
-  status           ApplicationStatus @default(ACTIVE)
-  appliedAt        DateTime          @default(now()) @map("applied_at")
+  id                     Int                    @id @default(autoincrement())
+  jobId                  Int                    @map("job_id")
+  candidateId            Int                    @map("candidate_id")
+  currentStageId         Int                    @map("current_stage_id")
+  resumeUrl              String                 @map("resume_url") // snapshot CV lúc nộp (D09)
+  resumeOriginalName     String?                @map("resume_original_name")
+  resumeMimeType         String?                @map("resume_mime_type")
+  trackingToken          String                 @unique @default(uuid()) @map("tracking_token") @db.Uuid
+  cvReviewJson           Json?                  @map("cv_review_json")
+  cvParseStatus          CvParseStatus          @default(PENDING) @map("cv_parse_status")
+  cvParsedJson           Json?                  @map("cv_parsed_json")
+  cvMatchJson            Json?                  @map("cv_match_json")
+  matchScore             Decimal?               @map("match_score") @db.Decimal(5, 2)
+  overallScore           Decimal?               @map("overall_score") @db.Decimal(3, 2)
+  hasVarianceAlert       Boolean                @default(false) @map("has_variance_alert")
+  isDisqualified         Boolean                @default(false) @map("is_disqualified")
+  calibrationNote        String?                @map("calibration_note")
+  calibratedBy           Int?                   @map("calibrated_by")
+  calibratedAt           DateTime?              @map("calibrated_at")
+  offerSalary            String?                @map("offer_salary")
+  offerApprovalStatus    OfferApprovalStatus    @default(PENDING) @map("offer_approval_status")
+  offerDecisionNote      String?                @map("offer_decision_note")
+  offerApprovedBy        Int?                   @map("offer_approved_by")
+  offerApprovedAt        DateTime?              @map("offer_approved_at")
+  candidateOfferResponse CandidateOfferResponse @default(PENDING) @map("candidate_offer_response")
+  offerRespondedAt       DateTime?              @map("offer_responded_at")
+  lastNotifiedStage      StageCode?             @map("last_notified_stage")
+  status                 ApplicationStatus      @default(ACTIVE)
+  appliedAt              DateTime               @default(now()) @map("applied_at")
 
   job           Job              @relation(fields: [jobId], references: [id])
   candidate     Candidate        @relation(fields: [candidateId], references: [id])
@@ -213,9 +267,13 @@ model Application {
   offerApprover User?            @relation("OfferApprover", fields: [offerApprovedBy], references: [id])
   logs          ApplicationLog[]
   interviews    Interview[]
+  emailLogs     EmailLog[]
 
   @@unique([jobId, candidateId])
   @@index([jobId, status])
+  @@index([candidateId])
+  @@index([currentStageId])
+  @@index([jobId, matchScore])
   @@map("applications")
 }
 
@@ -255,6 +313,7 @@ model Interview {
   evaluations  Evaluation[]
 
   @@index([applicationId, status])
+  @@index([scheduledAt])
   @@map("interviews")
 }
 
@@ -269,6 +328,7 @@ model InterviewParticipant {
   interviewer User      @relation(fields: [interviewerId], references: [id])
 
   @@unique([interviewId, interviewerId])
+  @@index([interviewerId])
   @@map("interview_participants")
 }
 
@@ -286,6 +346,7 @@ model Evaluation {
   scores      EvaluationScore[]
 
   @@unique([interviewId, interviewerId])
+  @@index([interviewerId])
   @@map("evaluations")
 }
 
@@ -300,6 +361,61 @@ model EvaluationScore {
   criterion  ScorecardCriterion @relation(fields: [criteriaId], references: [id])
 
   @@unique([evaluationId, criteriaId])
+  @@index([criteriaId])
   @@map("evaluation_scores")
 }
 
+// ───────────── Module: audit, communications & security ─────────────
+model AuditLog {
+  id           Int      @id @default(autoincrement())
+  actorId      Int?     @map("actor_id")
+  actorRole    Role?    @map("actor_role")
+  action       String
+  entityType   String   @map("entity_type")
+  entityId     Int?     @map("entity_id")
+  departmentId Int?     @map("department_id")
+  metadataJson Json?    @map("metadata_json")
+  ipAddress    String?  @map("ip_address")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([entityType, entityId])
+  @@index([departmentId])
+  @@map("audit_logs")
+}
+
+model EmailLog {
+  id             Int         @id @default(autoincrement())
+  applicationId  Int?        @map("application_id")
+  templateCode   String      @map("template_code")
+  recipientEmail String      @map("recipient_email")
+  subject        String
+  bodyPreview    String      @map("body_preview")
+  hasIcs         Boolean     @default(false) @map("has_ics")
+  sentBy         Int?        @map("sent_by")
+  status         EmailStatus @default(SENT)
+  errorMessage   String?     @map("error_message")
+  createdAt      DateTime    @default(now()) @map("created_at")
+
+  application Application? @relation(fields: [applicationId], references: [id], onDelete: SetNull)
+  sender      User?        @relation(fields: [sentBy], references: [id], onDelete: SetNull)
+
+  @@index([applicationId, createdAt])
+  @@map("email_logs")
+}
+
+model RefreshToken {
+  id        Int       @id @default(autoincrement())
+  userId    Int       @map("user_id")
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at")
+  revokedAt DateTime? @map("revoked_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
