@@ -196,10 +196,19 @@ export class RecruitmentService {
 
   async updateStages(jobId: number, stagesInput: StageConfigInput[]) {
     await this.getJob(jobId);
-    await this.ensureJobConfigMutable(jobId);
-    const configured = applyStageConfig(stagesInput);
 
     return this.prisma.$transaction(async (tx) => {
+      if (typeof (tx as any).$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT id FROM jobs WHERE id = ${jobId} FOR UPDATE`;
+      }
+      const appCount = await tx.application.count({ where: { jobId } });
+      if (appCount > 0) {
+        throw new DomainError(
+          'JOB_CONFIG_LOCKED',
+          'Không thể thay đổi cấu hình vòng hoặc tiêu chí khi Job đã có ứng viên nộp hồ sơ',
+        );
+      }
+      const configured = applyStageConfig(stagesInput);
       await tx.jobStage.deleteMany({ where: { jobId } });
       await tx.jobStage.createMany({
         data: configured.map((s) => ({
@@ -215,10 +224,19 @@ export class RecruitmentService {
 
   async updateCriteria(jobId: number, criteriaInput: CriterionInput[]) {
     await this.getJob(jobId);
-    await this.ensureJobConfigMutable(jobId);
-    const normalized = validateCriteria(criteriaInput);
 
     return this.prisma.$transaction(async (tx) => {
+      if (typeof (tx as any).$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT id FROM jobs WHERE id = ${jobId} FOR UPDATE`;
+      }
+      const appCount = await tx.application.count({ where: { jobId } });
+      if (appCount > 0) {
+        throw new DomainError(
+          'JOB_CONFIG_LOCKED',
+          'Không thể thay đổi cấu hình vòng hoặc tiêu chí khi Job đã có ứng viên nộp hồ sơ',
+        );
+      }
+      const normalized = validateCriteria(criteriaInput);
       await tx.scorecardCriterion.deleteMany({ where: { jobId } });
       await tx.scorecardCriterion.createMany({
         data: normalized.map((c) => ({

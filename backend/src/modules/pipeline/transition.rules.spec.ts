@@ -39,10 +39,38 @@ describe('State Machine Guards (spec 003)', () => {
     expect(codes(ctx({ currentStageId: 4, toStageId: 2 }))).toEqual(['GUARD_NOT_NEXT_STAGE']);
   });
 
-  it('S3.10 — sang REJECTED cần lý do', () => {
+  it('S3.10 — sang REJECTED cần lý do tối thiểu 5 ký tự', () => {
     expect(codes(ctx({ toStageId: 99 }))).toEqual(['GUARD_REJECT_REASON_REQUIRED']);
     expect(codes(ctx({ toStageId: 99, note: '   ' }))).toEqual(['GUARD_REJECT_REASON_REQUIRED']);
+    expect(codes(ctx({ toStageId: 99, note: 'Ngắn' }))).toEqual(['GUARD_REJECT_REASON_REQUIRED']);
+    expect(codes(ctx({ toStageId: 99, note: '  abc ' }))).toEqual(['GUARD_REJECT_REASON_REQUIRED']);
     expect(codes(ctx({ currentStageId: 5, toStageId: 99, note: 'Không phù hợp lương' }))).toEqual([]);
+  });
+
+  it('Task 6 — kiểm tra resumePresent cho cả SCREENING, TEST, INTERVIEW và chấp nhận .pdf/.docx', () => {
+    expect(codes(ctx({ currentStageId: 1, toStageId: 2, resumePresent: false }))).toEqual([
+      'GUARD_RESUME_MISSING',
+    ]);
+    expect(
+      codes(
+        ctx({
+          currentStageId: 2,
+          toStageId: 4,
+          resumePresent: false,
+          activeInterview: { status: 'SCHEDULED', participantCount: 1, submittedCount: 0 },
+        }),
+      ),
+    ).toEqual(['GUARD_RESUME_MISSING']);
+
+    // Kiểm tra helper hasSupportedResume chấp nhận cả .pdf và .docx
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const rules = require('./transition.rules');
+    expect(typeof rules.hasSupportedResume).toBe('function');
+    expect(rules.hasSupportedResume('/uploads/abc.pdf')).toBe(true);
+    expect(rules.hasSupportedResume('/uploads/abc.DOCX')).toBe(true);
+    expect(rules.hasSupportedResume('/uploads/evil.html')).toBe(false);
+    expect(rules.hasSupportedResume('')).toBe(false);
+    expect(rules.hasSupportedResume(null)).toBe(false);
   });
 
   it('S3.11 — đơn ở trạng thái cuối không thể chuyển', () => {

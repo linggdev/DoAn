@@ -40,6 +40,10 @@ export interface GuardViolation {
   details?: Record<string, unknown>;
 }
 
+export function hasSupportedResume(resumeUrl?: string | null): boolean {
+  return typeof resumeUrl === 'string' && /\.(pdf|docx)$/i.test(resumeUrl.trim());
+}
+
 export function evaluateTransition(ctx: TransitionContext): GuardViolation[] {
   const current = ctx.stages.find((s) => s.id === ctx.currentStageId);
   const target = ctx.stages.find((s) => s.id === ctx.toStageId);
@@ -51,10 +55,10 @@ export function evaluateTransition(ctx: TransitionContext): GuardViolation[] {
     return [{ code: 'GUARD_TERMINAL_STATE', message: 'Đơn đã ở trạng thái kết thúc, không thể chuyển vòng' }];
   }
 
-  // Chuyển sang REJECTED: từ mọi vòng chưa kết thúc, bắt buộc lý do.
+  // Chuyển sang REJECTED: từ mọi vòng chưa kết thúc, bắt buộc lý do tối thiểu 5 ký tự (D08).
   if (target.stageCode === 'REJECTED') {
-    return (ctx.note ?? '').trim().length === 0
-      ? [{ code: 'GUARD_REJECT_REASON_REQUIRED', message: 'Cần nhập lý do loại ứng viên' }]
+    return (ctx.note ?? '').trim().length < 5
+      ? [{ code: 'GUARD_REJECT_REASON_REQUIRED', message: 'Cần nhập lý do loại ứng viên (tối thiểu 5 ký tự)' }]
       : [];
   }
 
@@ -74,10 +78,13 @@ export function evaluateTransition(ctx: TransitionContext): GuardViolation[] {
   switch (target.stageCode) {
     case 'SCREENING':
     case 'TEST':
-      if (!ctx.resumePresent) v.push({ code: 'GUARD_RESUME_MISSING', message: 'Không tìm thấy CV của đơn ứng tuyển' });
+      if (!ctx.resumePresent) v.push({ code: 'GUARD_RESUME_MISSING', message: 'Không tìm thấy CV hợp lệ (.pdf/.docx) của đơn ứng tuyển' });
       break;
 
     case 'INTERVIEW': {
+      if (!ctx.resumePresent) {
+        v.push({ code: 'GUARD_RESUME_MISSING', message: 'Không tìm thấy CV hợp lệ (.pdf/.docx) của đơn ứng tuyển' });
+      }
       const iv = ctx.activeInterview;
       if (!iv || iv.status !== 'SCHEDULED' || iv.participantCount < 1) {
         v.push({ code: 'GUARD_INTERVIEW_REQUIRED', message: 'Cần tạo lịch phỏng vấn với ít nhất 1 người phỏng vấn' });

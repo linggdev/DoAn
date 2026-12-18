@@ -1,4 +1,4 @@
-import { Global, Injectable, Logger, Module } from '@nestjs/common';
+import { Global, Injectable, Logger, Module, OnModuleDestroy } from '@nestjs/common';
 import * as nodemailer from 'nodemailer';
 
 export interface InterviewInvitePayload {
@@ -12,13 +12,27 @@ export interface InterviewInvitePayload {
 }
 
 @Injectable()
-export class MailService {
+export class MailService implements OnModuleDestroy {
   private readonly logger = new Logger(MailService.name);
-  private readonly transporter = nodemailer.createTransport({
-    host: process.env.SMTP_HOST || 'localhost',
-    port: Number(process.env.SMTP_PORT || 1025),
-    secure: false,
-  });
+  private transporter: nodemailer.Transporter | null = null;
+
+  private getTransporter(): nodemailer.Transporter {
+    if (!this.transporter) {
+      this.transporter = nodemailer.createTransport({
+        host: process.env.SMTP_HOST || 'localhost',
+        port: Number(process.env.SMTP_PORT || 1025),
+        secure: false,
+      });
+    }
+    return this.transporter;
+  }
+
+  onModuleDestroy(): void {
+    if (this.transporter) {
+      this.transporter.close();
+      this.transporter = null;
+    }
+  }
 
   /** Tạo nội dung file lịch hẹn chuẩn iCalendar (.ics) theo RFC 5545 */
   buildIcsContent(payload: InterviewInvitePayload): string {
@@ -49,7 +63,7 @@ export class MailService {
   async sendInterviewInvite(payload: InterviewInvitePayload): Promise<void> {
     try {
       const ics = this.buildIcsContent(payload);
-      await this.transporter.sendMail({
+      await this.getTransporter().sendMail({
         from: process.env.MAIL_FROM || 'ATS <no-reply@ats.local>',
         to: payload.toEmails.join(', '),
         subject: `[Lịch phỏng vấn] ${payload.jobTitle} — ${payload.candidateName}`,

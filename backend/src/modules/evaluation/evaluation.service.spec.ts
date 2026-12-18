@@ -47,6 +47,7 @@ describe('Spec 004 — Evaluation Service, Blind Lock, Variance & Calibration (S
       applicationId: 101,
       status: InterviewStatus.SCHEDULED,
     };
+    const rawQueries: string[] = [];
 
     const prisma: any = {
       interview: {
@@ -135,11 +136,19 @@ describe('Spec 004 — Evaluation Service, Blind Lock, Variance & Calibration (S
           ],
         })),
       },
+      $queryRaw: jest.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        const sql = strings.reduce(
+          (acc, part, idx) => acc + part + (idx < values.length ? String(values[idx]) : ''),
+          '',
+        );
+        rawQueries.push(sql.replace(/\s+/g, ' ').trim());
+        return [{ id: values[0] ?? 1 }];
+      }),
       $transaction: jest.fn(async (cb: any) => cb(prisma)),
     };
 
     const service = new EvaluationService(prisma);
-    return { service, application, interview };
+    return { service, application, interview, rawQueries };
   }
 
   const interviewerA = {
@@ -355,6 +364,21 @@ describe('Spec 004 — Evaluation Service, Blind Lock, Variance & Calibration (S
       ],
     });
     expect(sub.evaluationId).toBe(1);
+  });
+
+  it('Task 6 Concurrency (D03): submitScorecard khóa hàng SELECT id FROM interviews WHERE id = $1 FOR UPDATE trong transaction', async () => {
+    const { service, rawQueries } = createMockEvaluationEnv();
+    await service.submitScorecard(1, interviewerA, {
+      recommendation: Recommendation.HIRE,
+      scores: [
+        { criteriaId: 1, score: 4.0 },
+        { criteriaId: 2, score: 4.0 },
+        { criteriaId: 3, score: 4.0 },
+      ],
+    });
+    expect(
+      rawQueries.some((q) => /SELECT id FROM interviews WHERE id = 1 FOR UPDATE/i.test(q)),
+    ).toBe(true);
   });
 });
 

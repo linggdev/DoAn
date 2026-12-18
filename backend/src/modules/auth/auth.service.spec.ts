@@ -1,4 +1,4 @@
-import { ArgumentsHost, ForbiddenException } from '@nestjs/common';
+import { ArgumentsHost, ForbiddenException, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { Role, UserStatus } from '@prisma/client';
@@ -325,11 +325,14 @@ describe('Spec 001 — Auth, Registration & 5-Role RBAC (S1.1–S1.6)', () => {
     expect(rNotFound.statusCode).toBe(404);
     expect(rNotFound.body.code).toBe('NOT_FOUND');
 
+    const loggerSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     const r500 = invoke(new Error('SELECT * FROM users WHERE secret_password_hash=...'));
     expect(r500.statusCode).toBe(500);
     expect(r500.body.code).toBe('INTERNAL_ERROR');
     expect(r500.body.message).toBe('Lỗi máy chủ nội bộ');
     expect(r500.body.message).not.toContain('secret_password_hash');
+    expect(loggerSpy).toHaveBeenCalled();
+    loggerSpy.mockRestore();
   });
 
   it('OWASP P0: resolveJwtSecret ném lỗi khởi động khi NODE_ENV=production mà thiếu hoặc dùng default JWT_SECRET', () => {

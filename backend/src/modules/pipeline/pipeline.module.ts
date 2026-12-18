@@ -19,6 +19,7 @@ import {
   RequisitionStatus,
   Role,
   StageCode,
+  UserStatus,
 } from '@prisma/client';
 import { Response } from 'express';
 import * as fs from 'fs';
@@ -34,7 +35,7 @@ import { PrismaService } from '../../shared/database/prisma.service';
 import { DomainError } from '../../shared/domain/domain-error';
 import { StageCode as DomainStageCode } from '../../shared/domain/stage-rules';
 import { MailService } from '../../shared/mail/mail.service';
-import { evaluateTransition } from './transition.rules';
+import { evaluateTransition, hasSupportedResume } from './transition.rules';
 
 @Injectable()
 export class PipelineService {
@@ -346,6 +347,10 @@ export class PipelineService {
     let inviteMailPayload: Parameters<MailService['sendInterviewInvite']>[0] | null = null;
 
     const result = await this.prisma.$transaction(async (tx) => {
+      if (typeof (tx as any).$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT id FROM applications WHERE id = ${applicationId} FOR UPDATE`;
+      }
+
       const app = await tx.application.findUnique({
         where: { id: applicationId },
         include: {
@@ -381,7 +386,7 @@ export class PipelineService {
         currentStageId: app.currentStageId,
         toStageId,
         note,
-        resumePresent: Boolean(app.resumeUrl),
+        resumePresent: hasSupportedResume(app.resumeUrl),
         activeInterview: activeInterview
           ? {
               status: activeInterview.status,
@@ -441,8 +446,11 @@ export class PipelineService {
           },
         });
 
-        // D13: Nếu đã đủ headcount -> đóng Job & Requisition, chuyển các đơn ACTIVE còn lại sang REJECTED
+        // D13: Nếu đã đủ headcount -> khóa hàng Job, đóng Job & Requisition, chuyển các đơn ACTIVE còn lại sang REJECTED
         if (updatedReq.filledCount >= updatedReq.headcount) {
+          if (typeof (tx as any).$queryRaw === 'function') {
+            await tx.$queryRaw`SELECT id FROM jobs WHERE id = ${app.jobId} FOR UPDATE`;
+          }
           await tx.job.update({
             where: { id: app.jobId },
             data: { status: JobStatus.CLOSED },
@@ -559,11 +567,22 @@ export class PipelineService {
       );
     }
     const scheduledAt = new Date(dto.scheduledAt);
-    if (Number.isNaN(scheduledAt.getTime())) {
-      throw new DomainError('INTERVIEW_INVALID', 'Thời gian phỏng vấn không hợp lệ');
+    if (Number.isNaN(scheduledAt.getTime()) || scheduledAt.getTime() <= Date.now()) {
+      throw new DomainError(
+        'INTERVIEW_INVALID',
+        'Thời gian phỏng vấn không hợp lệ hoặc phải ở tương lai',
+      );
+    }
+    const durationMinutes = Number(dto.durationMinutes);
+    if (!Number.isFinite(durationMinutes) || durationMinutes <= 0) {
+      throw new DomainError('INTERVIEW_INVALID', 'Thời lượng phỏng vấn phải lớn hơn 0 phút');
     }
 
     return this.prisma.$transaction(async (tx) => {
+      if (typeof (tx as any).$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT id FROM applications WHERE id = ${applicationId} FOR UPDATE`;
+      }
+
       const app = await tx.application.findUnique({
         where: { id: applicationId },
         include: {
@@ -574,11 +593,34 @@ export class PipelineService {
         },
       });
       if (!app) throw new DomainError('APP_NOT_FOUND', 'Không tìm thấy đơn ứng tuyển', 404);
+      if (app.status !== ApplicationStatus.ACTIVE) {
+        throw new DomainError(
+          'GUARD_TERMINAL_STATE',
+          'Đơn ứng tuyển đã ở trạng thái kết thúc, không thể xếp lịch phỏng vấn',
+        );
+      }
       if (app.interviews.length > 0) {
         throw new DomainError(
           'INTERVIEW_ALREADY_ACTIVE',
           'Đơn ứng tuyển này đã có lịch phỏng vấn đang hiệu lực (hãy hủy lịch cũ nếu muốn đổi lịch)',
         );
+      }
+
+      if (typeof (tx as any).user?.findMany === 'function') {
+        const validInterviewers = await tx.user.findMany({
+          where: {
+            id: { in: uniqueIds },
+            status: UserStatus.ACTIVE,
+            role: { in: [Role.INTERVIEWER, Role.HIRING_MANAGER, Role.ADMIN] },
+          },
+          select: { id: true },
+        });
+        if (validInterviewers.length !== uniqueIds.length) {
+          throw new DomainError(
+            'INTERVIEW_INVALID',
+            'Tất cả thành viên hội đồng phải tồn tại, đang hoạt động và thuộc vai trò INTERVIEWER / HIRING_MANAGER / ADMIN',
+          );
+        }
       }
 
       const interviewStage = app.job.stages.find((s) => s.stageCode === StageCode.INTERVIEW);
@@ -591,7 +633,7 @@ export class PipelineService {
           applicationId: app.id,
           stageId: interviewStage.id,
           scheduledAt,
-          durationMinutes: dto.durationMinutes || 60,
+          durationMinutes,
           meetingLink: dto.meetingLink ?? null,
           location: dto.location ?? null,
           status: InterviewStatus.SCHEDULED,

@@ -34,6 +34,10 @@ export class EvaluationService {
     },
   ) {
     return this.prisma.$transaction(async (tx) => {
+      if (typeof (tx as any).$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT id FROM interviews WHERE id = ${interviewId} FOR UPDATE`;
+      }
+
       const interview = await tx.interview.findUnique({
         where: { id: interviewId },
         include: {

@@ -8,6 +8,7 @@ describe('Spec 002 — Requisition, Job Setup, Stages & Weighted Criteria (S2.1�
     const stages: any[] = [];
     const criteria: any[] = [];
     let appCount = 0;
+    const txEvents: string[] = [];
 
     const prisma: any = {
       jobRequisition: {
@@ -122,14 +123,29 @@ describe('Spec 002 — Requisition, Job Setup, Stages & Weighted Criteria (S2.1�
         findMany: jest.fn(async ({ where }: any) => criteria.filter((c) => c.jobId === where.jobId)),
       },
       application: {
-        count: jest.fn(async () => appCount),
+        count: jest.fn(async () => {
+          txEvents.push('APP_COUNT');
+          return appCount;
+        }),
       },
-      $transaction: jest.fn(async (cb: any) => cb(prisma)),
+      $queryRaw: jest.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        const sql = strings.reduce(
+          (acc, part, idx) => acc + part + (idx < values.length ? String(values[idx]) : ''),
+          '',
+        );
+        txEvents.push(`QUERY_RAW:${sql.replace(/\s+/g, ' ').trim()}`);
+        return [{ id: values[0] ?? 1 }];
+      }),
+      $transaction: jest.fn(async (cb: any) => {
+        txEvents.push('TX_START');
+        return cb(prisma);
+      }),
     };
 
     const service = new RecruitmentService(prisma);
     return {
       service,
+      txEvents,
       setAppCount: (n: number) => {
         appCount = n;
       },
@@ -371,6 +387,41 @@ describe('Spec 002 — Requisition, Job Setup, Stages & Weighted Criteria (S2.1�
     await expect(
       service.updateJob(job1!.id, { passScoreThreshold: 4.0 }),
     ).rejects.toMatchObject({ code: 'JOB_CONFIG_LOCKED', status: 400 });
+  });
+
+  it('Task 6 Concurrency (S2.7): updateStages và updateCriteria khóa hàng SELECT id FROM jobs ... FOR UPDATE trước application.count bên trong $transaction', async () => {
+    const { service, txEvents } = createMockRecruitmentEnv();
+    const req = await service.createRequisition(hmActor, { title: 'Platform Eng', headcount: 1 });
+    await service.decideRequisition(req.id, 'APPROVED');
+    const job = await service.createJob({
+      requisitionId: req.id,
+      description: 'Platform',
+      requirements: 'K8s',
+    });
+
+    txEvents.length = 0;
+    await service.updateStages(job!.id, [{ stageCode: StageCode.TEST, enabled: false }]);
+    const stagesTxIdx = txEvents.indexOf('TX_START');
+    const stagesLockIdx = txEvents.findIndex((e) =>
+      /QUERY_RAW:SELECT id FROM jobs WHERE id = 1 FOR UPDATE/i.test(e),
+    );
+    const stagesCountIdx = txEvents.indexOf('APP_COUNT');
+    expect(stagesTxIdx).toBeGreaterThanOrEqual(0);
+    expect(stagesLockIdx).toBeGreaterThan(stagesTxIdx);
+    expect(stagesCountIdx).toBeGreaterThan(stagesLockIdx);
+
+    txEvents.length = 0;
+    await service.updateCriteria(job!.id, [
+      { criteriaName: 'Core', weightPercent: 100, isKnockout: true },
+    ]);
+    const critTxIdx = txEvents.indexOf('TX_START');
+    const critLockIdx = txEvents.findIndex((e) =>
+      /QUERY_RAW:SELECT id FROM jobs WHERE id = 1 FOR UPDATE/i.test(e),
+    );
+    const critCountIdx = txEvents.indexOf('APP_COUNT');
+    expect(critTxIdx).toBeGreaterThanOrEqual(0);
+    expect(critLockIdx).toBeGreaterThan(critTxIdx);
+    expect(critCountIdx).toBeGreaterThan(critLockIdx);
   });
 });
 

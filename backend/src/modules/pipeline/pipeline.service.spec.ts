@@ -5,6 +5,7 @@ import {
   RequisitionStatus,
   Role,
   StageCode,
+  UserStatus,
 } from '@prisma/client';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -44,8 +45,30 @@ describe('Spec 003 — Apply, Deduplication, State Machine Guards & Concurrency 
     const applications: any[] = [];
     const interviews: any[] = [];
     const logs: any[] = [];
+    const rawQueries: string[] = [];
+    const users: any[] = [
+      { id: 1, role: Role.ADMIN, status: UserStatus.ACTIVE },
+      { id: 2, role: Role.HIRING_MANAGER, status: UserStatus.ACTIVE },
+      { id: 3, role: Role.HR, status: UserStatus.ACTIVE },
+      { id: 4, role: Role.INTERVIEWER, status: UserStatus.ACTIVE },
+      { id: 5, role: Role.INTERVIEWER, status: UserStatus.ACTIVE },
+      { id: 6, role: Role.INTERVIEWER, status: UserStatus.INACTIVE },
+      { id: 7, role: Role.CANDIDATE, status: UserStatus.ACTIVE },
+    ];
 
     const prisma: any = {
+      user: {
+        findMany: jest.fn(async ({ where }: any) => {
+          const ids: number[] = where?.id?.in ?? [];
+          const allowedRoles: Role[] | undefined = where?.role?.in;
+          return users.filter(
+            (u) =>
+              ids.includes(u.id) &&
+              (!where?.status || u.status === where.status) &&
+              (!allowedRoles || allowedRoles.includes(u.role)),
+          );
+        }),
+      },
       job: {
         findUnique: jest.fn(async ({ where }: any) => {
           if (where.id !== 1) return null;
@@ -199,6 +222,11 @@ describe('Spec 003 — Apply, Deduplication, State Machine Guards & Concurrency 
           return iv;
         }),
       },
+      $queryRaw: jest.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        const sql = strings.reduce((acc, part, idx) => acc + part + (idx < values.length ? String(values[idx]) : ''), '');
+        rawQueries.push(sql.replace(/\s+/g, ' ').trim());
+        return [{ id: values[0] ?? 1 }];
+      }),
       $executeRaw: jest.fn(async () => {
         if (requisition.filledCount < requisition.headcount) {
           requisition.filledCount += 1;
@@ -230,6 +258,7 @@ describe('Spec 003 — Apply, Deduplication, State Machine Guards & Concurrency 
       interviews,
       logs,
       auditRecords,
+      rawQueries,
     };
   }
 
@@ -304,7 +333,7 @@ describe('Spec 003 — Apply, Deduplication, State Machine Guards & Concurrency 
 
     // S3.13: Tạo lịch phỏng vấn rồi chuyển sang INTERVIEW (3)
     await pipelineService.scheduleInterview(a1.applicationId, {
-      scheduledAt: '2026-12-01T09:00:00Z',
+      scheduledAt: new Date(Date.now() + 86_400_000).toISOString(),
       durationMinutes: 60,
       meetingLink: 'https://meet.google.com/abc',
       interviewerIds: [4, 5],
@@ -625,6 +654,87 @@ describe('Spec 003 — Apply, Deduplication, State Machine Guards & Concurrency 
     } finally {
       if (fs.existsSync(tempAbs)) fs.unlinkSync(tempAbs);
     }
+  });
+
+  it('Task 6 Concurrency & Validation: FOR UPDATE cho D01/D12/D13, validate lịch tương lai/duration/interviewer hợp lệ và chấp nhận CV .docx', async () => {
+    const { candidateService, pipelineService, applications, rawQueries } =
+      createMockPipelineEnv(1);
+
+    const a1 = await candidateService.applyToJob(1, {
+      fullName: 'Docx Candidate',
+      email: 'docx@dev.vn',
+      resumeUrl: '/uploads/resume.docx',
+    });
+
+    // Chuyển APPLIED -> SCREENING chấp nhận .docx và khóa hàng application FOR UPDATE
+    await pipelineService.transitionStage(a1.applicationId, 2, hrActor);
+    expect(
+      rawQueries.some((q) => /SELECT id FROM applications WHERE id = 1 FOR UPDATE/i.test(q)),
+    ).toBe(true);
+
+    // scheduleInterview chặn thời gian quá khứ, duration <= 0, interviewer không hợp lệ (INACTIVE / CANDIDATE / HR / không tồn tại)
+    const pastIso = new Date(Date.now() - 3_600_000).toISOString();
+    const futureIso = new Date(Date.now() + 86_400_000).toISOString();
+
+    await expect(
+      pipelineService.scheduleInterview(a1.applicationId, {
+        scheduledAt: pastIso,
+        durationMinutes: 60,
+        interviewerIds: [4],
+      }),
+    ).rejects.toMatchObject({ code: 'INTERVIEW_INVALID', status: 400 });
+
+    await expect(
+      pipelineService.scheduleInterview(a1.applicationId, {
+        scheduledAt: futureIso,
+        durationMinutes: 0,
+        interviewerIds: [4],
+      }),
+    ).rejects.toMatchObject({ code: 'INTERVIEW_INVALID', status: 400 });
+
+    for (const badPanel of [[6], [7], [3], [999]]) {
+      await expect(
+        pipelineService.scheduleInterview(a1.applicationId, {
+          scheduledAt: futureIso,
+          durationMinutes: 45,
+          interviewerIds: badPanel,
+        }),
+      ).rejects.toMatchObject({ code: 'INTERVIEW_INVALID', status: 400 });
+    }
+
+    // Lịch hợp lệ khóa hàng application FOR UPDATE
+    rawQueries.length = 0;
+    await pipelineService.scheduleInterview(a1.applicationId, {
+      scheduledAt: futureIso,
+      durationMinutes: 60,
+      interviewerIds: [4, 2], // INTERVIEWER + HIRING_MANAGER đều hợp lệ
+    });
+    expect(
+      rawQueries.some((q) => /SELECT id FROM applications WHERE id = 1 FOR UPDATE/i.test(q)),
+    ).toBe(true);
+
+    // Đơn ở trạng thái kết thúc (REJECTED) không thể scheduleInterview
+    applications[0].status = ApplicationStatus.REJECTED;
+    await expect(
+      pipelineService.scheduleInterview(a1.applicationId, {
+        scheduledAt: futureIso,
+        durationMinutes: 60,
+        interviewerIds: [4],
+      }),
+    ).rejects.toMatchObject({ code: 'GUARD_TERMINAL_STATE' });
+
+    // Auto-close khi chốt HIRED khóa hàng jobs FOR UPDATE (D13)
+    applications[0].status = ApplicationStatus.ACTIVE;
+    applications[0].currentStageId = 4; // OFFER
+    applications[0].offerApprovedBy = 2;
+    rawQueries.length = 0;
+    await pipelineService.transitionStage(a1.applicationId, 5, hrActor);
+    expect(
+      rawQueries.some((q) => /SELECT id FROM applications WHERE id = 1 FOR UPDATE/i.test(q)),
+    ).toBe(true);
+    expect(rawQueries.some((q) => /SELECT id FROM jobs WHERE id = 1 FOR UPDATE/i.test(q))).toBe(
+      true,
+    );
   });
 });
 
