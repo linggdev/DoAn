@@ -5,8 +5,14 @@ import { AuthenticatedUser } from './auth-guards';
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+const SENSITIVE_SALARY_KEYS = new Set(['salaryRange', 'offerSalary']);
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
 }
 
 /**
@@ -22,8 +28,8 @@ export function assertDepartmentScope(
 
   if (actor.role === Role.HIRING_MANAGER) {
     if (
-      actor.departmentId !== null &&
-      targetDepartmentId !== null &&
+      typeof actor.departmentId === 'number' &&
+      typeof targetDepartmentId === 'number' &&
       actor.departmentId === targetDepartmentId
     ) {
       return;
@@ -59,31 +65,56 @@ export function assertValidUuid(
 }
 
 /**
- * Loại bỏ thông tin lương nhạy cảm khỏi payload trả về cho vai trò INTERVIEWER.
+ * Loại bỏ đệ quy thông tin lương nhạy cảm (`salaryRange`, `offerSalary`) ở mọi độ sâu
+ * khỏi payload trả về cho vai trò `INTERVIEWER`.
+ *
+ * Dùng `WeakMap` chống vòng lặp tham chiếu, bảo toàn nguyên vẹn `Date`, primitive và
+ * các instance class (như `Prisma.Decimal`), đồng thời xử lý an toàn `null`/`undefined`.
  */
-export function stripSensitiveSalary<T extends Record<string, unknown>>(
-  actorRole: Role,
-  record: T,
-): T {
-  if (actorRole !== Role.INTERVIEWER) {
+export function stripSensitiveSalary<T>(actorRole: Role, record: T): T {
+  if (
+    actorRole !== Role.INTERVIEWER ||
+    record === null ||
+    record === undefined
+  ) {
     return record;
   }
 
-  const copy: Record<string, unknown> = { ...record };
-  delete copy.salaryRange;
-  delete copy.offerSalary;
+  const seen = new WeakMap<object, unknown>();
 
-  if (isPlainObject(copy.requisition)) {
-    const reqCopy: Record<string, unknown> = { ...copy.requisition };
-    delete reqCopy.salaryRange;
-    copy.requisition = reqCopy;
-  }
+  const sanitize = (value: unknown): unknown => {
+    if (value === null || value === undefined || typeof value !== 'object') {
+      return value;
+    }
 
-  if (isPlainObject(copy.job)) {
-    const jobCopy: Record<string, unknown> = { ...copy.job };
-    delete jobCopy.salaryRange;
-    copy.job = jobCopy;
-  }
+    if (seen.has(value)) {
+      return seen.get(value);
+    }
 
-  return copy as T;
+    if (Array.isArray(value)) {
+      const clonedArray: unknown[] = [];
+      seen.set(value, clonedArray);
+      for (const item of value) {
+        clonedArray.push(sanitize(item));
+      }
+      return clonedArray;
+    }
+
+    if (!isPlainObject(value)) {
+      // Bảo toàn nguyên vẹn Date, Prisma.Decimal, RegExp, Buffer, v.v.
+      return value;
+    }
+
+    const clonedObj: Record<string, unknown> = {};
+    seen.set(value, clonedObj);
+    for (const [key, nested] of Object.entries(value)) {
+      if (SENSITIVE_SALARY_KEYS.has(key)) {
+        continue;
+      }
+      clonedObj[key] = sanitize(nested);
+    }
+    return clonedObj;
+  };
+
+  return sanitize(record) as T;
 }

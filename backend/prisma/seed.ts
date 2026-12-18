@@ -283,7 +283,7 @@ async function main() {
     data: {
       applicationId: app1.id,
       stageId: createdStages.INTERVIEW,
-      scheduledAt: new Date(Date.now() + 86_400_000),
+      scheduledAt: new Date(Date.now() - 86_400_000),
       durationMinutes: 60,
       meetingLink: 'https://meet.google.com/ats-demo-room',
       location: 'Phòng họp Tầng 5 / Google Meet',

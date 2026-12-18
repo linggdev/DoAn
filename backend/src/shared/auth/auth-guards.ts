@@ -54,13 +54,32 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
   }
 }
 
+/**
+ * Guard xác thực JWT tùy chọn (degrade-to-guest) dùng cho các endpoint công khai
+ * có hỗ trợ nhận diện người dùng đã đăng nhập (ví dụ `POST /api/public/jobs/:id/apply`
+ * để gắn `Candidate.userId`).
+ *
+ * HỢP ĐỒNG BẮT BUỘC: Vì `JwtAuthGuard` được đăng ký làm `APP_GUARD` toàn cục,
+ * mọi endpoint sử dụng `@UseGuards(OptionalJwtAuthGuard)` BẮT BUỘC phải gắn kèm
+ * decorator `@Public()` để `JwtAuthGuard` không chặn 401 trước khi chạy guard này.
+ *
+ * Hành vi degrade-to-guest: trả về `AuthenticatedUser` khi JWT hợp lệ; trả về
+ * `undefined` (không ném 401) khi thiếu token hoặc token hết hạn/không hợp lệ.
+ */
 @Injectable()
 export class OptionalJwtAuthGuard extends AuthGuard('jwt') {
-  handleRequest<TUser = AuthenticatedUser>(_err: unknown, user: TUser) {
-    return (user || undefined) as TUser;
+  handleRequest<TUser = AuthenticatedUser>(err: unknown, user: TUser) {
+    if (err || !user) {
+      return undefined as TUser;
+    }
+    return user;
   }
 }
 
+/**
+ * Guard kiểm tra vai trò RBAC theo metadata `@Roles(...)`.
+ * Ném `DomainError('RBAC_FORBIDDEN', ..., 403)` khi thiếu người dùng hoặc vai trò không khớp.
+ */
 @Injectable()
 export class RolesGuard implements CanActivate {
   constructor(private readonly reflector: Reflector) {}
