@@ -350,5 +350,46 @@ describe('Spec 001 — Auth, Registration & 5-Role RBAC (S1.1–S1.6)', () => {
       JWT_SECRET: 'super-strong-prod-secret-value-2026',
     });
     expect(resolveJwtSecret(prodValid)).toBe('super-strong-prod-secret-value-2026');
+
+    // Fix Round 1: production secret < 32 ký tự bị từ chối
+    const prodTooShort = new ConfigService({
+      NODE_ENV: 'production',
+      JWT_SECRET: 'short-secret-1234567890',
+    });
+    expect(() => resolveJwtSecret(prodTooShort)).toThrow();
+  });
+
+  it('Fix Round 1: Validate enum Role/UserStatus và chống lỗi 500 khi email/password không phải kiểu string', async () => {
+    const { service } = createMockEnv();
+
+    await expect(
+      service.createUser({
+        email: 'badrole@ats.local',
+        fullName: 'Bad Role',
+        password: 'Password@123',
+        role: 'SUPER_ADMIN' as any,
+      }),
+    ).rejects.toMatchObject({ code: 'USER_INVALID', status: 400 });
+
+    await expect(
+      service.updateUserStatus(1, 'DELETED' as any),
+    ).rejects.toMatchObject({ code: 'USER_INVALID', status: 400 });
+
+    await expect(
+      service.listUsers('UNKNOWN_ROLE' as any),
+    ).rejects.toMatchObject({ code: 'USER_INVALID', status: 400 });
+
+    // Non-string email / password -> trả lỗi nghiệp vụ sạch (không ném TypeError 500)
+    await expect(
+      service.register({
+        fullName: { $ne: '' } as any,
+        email: 12345 as any,
+        password: ['Password@123'] as any,
+      }),
+    ).rejects.toMatchObject({ code: 'USER_INVALID', status: 400 });
+
+    await expect(
+      service.login({ $ne: '' } as any, 99999 as any),
+    ).rejects.toMatchObject({ code: 'AUTH_INVALID_CREDENTIALS', status: 401 });
   });
 });

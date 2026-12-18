@@ -126,8 +126,8 @@ export class PipelineService {
               isBlindLocked || app.overallScore === null ? null : Number(app.overallScore),
             hasVarianceAlert: isBlindLocked ? false : app.hasVarianceAlert,
             isDisqualified: isBlindLocked ? false : app.isDisqualified,
-            isCalibrated: Boolean(app.calibratedAt),
-            calibrationNote: app.calibrationNote,
+            isCalibrated: isBlindLocked ? false : Boolean(app.calibratedAt),
+            calibrationNote: isBlindLocked ? null : app.calibrationNote,
             isOfferApproved: Boolean(app.offerApprovedBy),
             offerApprovedByName: app.offerApprover?.fullName ?? null,
             isReturningCandidate: app.candidate._count.applications > 1,
@@ -251,6 +251,10 @@ export class PipelineService {
           overallScore: null,
           hasVarianceAlert: false,
           isDisqualified: false,
+          calibrationNote: null,
+          calibratedAt: null,
+          calibratedBy: null,
+          calibrator: null,
         }
       : app;
 
@@ -260,7 +264,7 @@ export class PipelineService {
   async getApplicationResumeFile(
     applicationId: number,
     actor: AuthenticatedUser,
-  ): Promise<{ absPath: string; fileName: string; mimeType: string }> {
+  ): Promise<{ absPath: string; fileName: string; mimeType: string; contentDisposition: string }> {
     const app = await this.prisma.application.findUnique({
       where: { id: applicationId },
       include: {
@@ -308,7 +312,11 @@ export class PipelineService {
       throw new DomainError('RESUME_FILE_NOT_FOUND', 'Không tìm thấy tệp CV', 404);
     }
     const absPath = path.resolve(uploadDir, safeFileName);
-    if (!absPath.startsWith(uploadDir + path.sep) || !fs.existsSync(absPath)) {
+    if (
+      !absPath.startsWith(uploadDir + path.sep) ||
+      !fs.existsSync(absPath) ||
+      !fs.statSync(absPath).isFile()
+    ) {
       throw new DomainError('RESUME_FILE_NOT_FOUND', 'Không tìm thấy tệp CV trên máy chủ', 404);
     }
 
@@ -318,9 +326,13 @@ export class PipelineService {
       (ext === '.docx'
         ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
         : 'application/pdf');
-    const fileName = path
-      .basename(app.resumeOriginalName || safeFileName)
-      .replace(/[\r\n"\\]/g, '_');
+    const rawName = path.basename(app.resumeOriginalName || safeFileName).replace(/[\r\n]/g, '');
+    const asciiFallback =
+      rawName.replace(/[^\x20-\x7E]/g, '_').replace(/["\\;]/g, '_') ||
+      safeFileName.replace(/[^\x20-\x7E]/g, '_').replace(/["\\;]/g, '_') ||
+      'resume.pdf';
+    const encodedUtf8 = encodeURIComponent(rawName || safeFileName);
+    const contentDisposition = `inline; filename="${asciiFallback}"; filename*=UTF-8''${encodedUtf8}`;
 
     await this.audit?.record({
       actorId: actor.id,
@@ -331,7 +343,7 @@ export class PipelineService {
       departmentId: app.job.requisition.departmentId,
     });
 
-    return { absPath, fileName, mimeType };
+    return { absPath, fileName: asciiFallback, mimeType, contentDisposition };
   }
 
   /**
@@ -347,6 +359,22 @@ export class PipelineService {
     let inviteMailPayload: Parameters<MailService['sendInterviewInvite']>[0] | null = null;
 
     const result = await this.prisma.$transaction(async (tx) => {
+      // Tra cứu nhẹ jobId & vòng đích để luôn khóa theo thứ tự cha -> con (jobs -> applications),
+      // triệt tiêu AB-BA Deadlock khi 2 HR đồng thời chốt HIRED 2 ứng viên trên cùng Job (D12/D13).
+      const preCheck = await tx.application.findUnique({
+        where: { id: applicationId },
+        select: {
+          id: true,
+          jobId: true,
+          job: { select: { stages: { select: { id: true, stageCode: true } } } },
+        },
+      });
+      if (!preCheck) throw new DomainError('APP_NOT_FOUND', 'Không tìm thấy đơn ứng tuyển', 404);
+
+      const preTarget = preCheck.job.stages.find((s) => s.id === toStageId);
+      if (preTarget?.stageCode === StageCode.HIRED && typeof (tx as any).$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT id FROM jobs WHERE id = ${preCheck.jobId} FOR UPDATE`;
+      }
       if (typeof (tx as any).$queryRaw === 'function') {
         await tx.$queryRaw`SELECT id FROM applications WHERE id = ${applicationId} FOR UPDATE`;
       }
@@ -446,11 +474,8 @@ export class PipelineService {
           },
         });
 
-        // D13: Nếu đã đủ headcount -> khóa hàng Job, đóng Job & Requisition, chuyển các đơn ACTIVE còn lại sang REJECTED
+        // D13: Nếu đã đủ headcount (đã giữ khóa jobs FOR UPDATE từ đầu nhánh HIRED) -> đóng Job & Requisition, chuyển các đơn ACTIVE còn lại sang REJECTED
         if (updatedReq.filledCount >= updatedReq.headcount) {
-          if (typeof (tx as any).$queryRaw === 'function') {
-            await tx.$queryRaw`SELECT id FROM jobs WHERE id = ${app.jobId} FOR UPDATE`;
-          }
           await tx.job.update({
             where: { id: app.jobId },
             data: { status: JobStatus.CLOSED },
@@ -574,8 +599,11 @@ export class PipelineService {
       );
     }
     const durationMinutes = Number(dto.durationMinutes);
-    if (!Number.isFinite(durationMinutes) || durationMinutes <= 0) {
-      throw new DomainError('INTERVIEW_INVALID', 'Thời lượng phỏng vấn phải lớn hơn 0 phút');
+    if (!Number.isInteger(durationMinutes) || durationMinutes <= 0 || durationMinutes > 480) {
+      throw new DomainError(
+        'INTERVIEW_INVALID',
+        'Thời lượng phỏng vấn phải là số nguyên từ 1 đến 480 phút',
+      );
     }
 
     return this.prisma.$transaction(async (tx) => {
@@ -981,10 +1009,11 @@ export class PipelineController {
     @CurrentUser() user: AuthenticatedUser,
     @Res({ passthrough: true }) res: Response,
   ): Promise<StreamableFile> {
-    const { absPath, fileName, mimeType } = await this.service.getApplicationResumeFile(id, user);
+    const { absPath, mimeType, contentDisposition } =
+      await this.service.getApplicationResumeFile(id, user);
     res.set({
       'Content-Type': mimeType,
-      'Content-Disposition': `inline; filename="${fileName}"`,
+      'Content-Disposition': contentDisposition,
       'X-Content-Type-Options': 'nosniff',
       'Cache-Control': 'private, no-store',
     });

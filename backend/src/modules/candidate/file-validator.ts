@@ -56,11 +56,27 @@ export function validateResumeBuffer(
       throwInvalidFile();
     }
 
+    const entries = zip.getEntries();
+    if (entries.length > 2000) {
+      throwInvalidFile();
+    }
+
     let totalUncompressed = 0;
     let hasContentTypes = false;
     let hasWordDocument = false;
 
-    for (const entry of zip.getEntries()) {
+    for (const entry of entries) {
+      const rawName = entry.rawEntryName ? entry.rawEntryName.toString('utf8') : entry.entryName;
+      if (
+        entry.entryName.includes('..') ||
+        rawName.includes('..') ||
+        entry.entryName.startsWith('/') ||
+        entry.entryName.startsWith('\\') ||
+        rawName.startsWith('/') ||
+        rawName.startsWith('\\')
+      ) {
+        throwInvalidFile();
+      }
       const size = Number(entry.header?.size ?? 0);
       if (!Number.isFinite(size) || size < 0) {
         throwInvalidFile();

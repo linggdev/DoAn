@@ -184,16 +184,6 @@ export class RecruitmentService {
     });
   }
 
-  private async ensureJobConfigMutable(jobId: number) {
-    const appCount = await this.prisma.application.count({ where: { jobId } });
-    if (appCount > 0) {
-      throw new DomainError(
-        'JOB_CONFIG_LOCKED',
-        'Không thể thay đổi cấu hình vòng hoặc tiêu chí khi Job đã có ứng viên nộp hồ sơ',
-      );
-    }
-  }
-
   async updateStages(jobId: number, stagesInput: StageConfigInput[]) {
     await this.getJob(jobId);
 
@@ -286,28 +276,43 @@ export class RecruitmentService {
       passScoreThreshold?: number;
     },
   ) {
-    const job = await this.getJob(jobId);
-    if (job.status === JobStatus.CLOSED) {
-      throw new DomainError('JOB_CONFIG_LOCKED', 'Không thể chỉnh sửa Job đã đóng (CLOSED)');
-    }
     let validatedThreshold: number | undefined;
     if (dto.passScoreThreshold !== undefined) {
       const threshold = Number(dto.passScoreThreshold);
       if (!Number.isFinite(threshold) || threshold < 1 || threshold > 5) {
         throw new DomainError('JOB_INVALID_THRESHOLD', 'Ngưỡng điểm đậu phải từ 1.00 đến 5.00');
       }
-      await this.ensureJobConfigMutable(jobId);
       validatedThreshold = threshold;
     }
-    return this.prisma.job.update({
-      where: { id: jobId },
-      data: {
-        ...(dto.title !== undefined ? { title: dto.title.trim() } : {}),
-        ...(dto.description !== undefined ? { description: dto.description.trim() } : {}),
-        ...(dto.requirements !== undefined ? { requirements: dto.requirements.trim() } : {}),
-        ...(dto.salaryRange !== undefined ? { salaryRange: dto.salaryRange } : {}),
-        ...(validatedThreshold !== undefined ? { passScoreThreshold: validatedThreshold } : {}),
-      },
+
+    return this.prisma.$transaction(async (tx) => {
+      if (typeof (tx as any).$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT id FROM jobs WHERE id = ${jobId} FOR UPDATE`;
+      }
+      const job = await tx.job.findUnique({ where: { id: jobId } });
+      if (!job) throw new DomainError('JOB_NOT_FOUND', 'Không tìm thấy vị trí tuyển dụng', 404);
+      if (job.status === JobStatus.CLOSED) {
+        throw new DomainError('JOB_CONFIG_LOCKED', 'Không thể chỉnh sửa Job đã đóng (CLOSED)');
+      }
+      if (validatedThreshold !== undefined) {
+        const appCount = await tx.application.count({ where: { jobId } });
+        if (appCount > 0) {
+          throw new DomainError(
+            'JOB_CONFIG_LOCKED',
+            'Không thể thay đổi cấu hình vòng hoặc tiêu chí khi Job đã có ứng viên nộp hồ sơ',
+          );
+        }
+      }
+      return tx.job.update({
+        where: { id: jobId },
+        data: {
+          ...(dto.title !== undefined ? { title: dto.title.trim() } : {}),
+          ...(dto.description !== undefined ? { description: dto.description.trim() } : {}),
+          ...(dto.requirements !== undefined ? { requirements: dto.requirements.trim() } : {}),
+          ...(dto.salaryRange !== undefined ? { salaryRange: dto.salaryRange } : {}),
+          ...(validatedThreshold !== undefined ? { passScoreThreshold: validatedThreshold } : {}),
+        },
+      });
     });
   }
 

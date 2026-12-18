@@ -10,7 +10,7 @@ import {
 import * as fs from 'fs';
 import * as path from 'path';
 import { CandidateService } from '../candidate/candidate.module';
-import { PipelineService } from './pipeline.module';
+import { PipelineController, PipelineService } from './pipeline.module';
 
 describe('Spec 003 — Apply, Deduplication, State Machine Guards & Concurrency (S3.1–S3.22)', () => {
   function createMockPipelineEnv(initialHeadcount = 2) {
@@ -616,7 +616,10 @@ describe('Spec 003 — Apply, Deduplication, State Machine Guards & Concurrency 
       expect(applications[0].resumeMimeType).toBe('application/pdf');
 
       // Prisma P2002 khi race condition nộp trùng -> 409 APPLY_DUPLICATE_JOB
-      prisma.application.create.mockRejectedValueOnce({ code: 'P2002' });
+      prisma.application.create.mockRejectedValueOnce({
+        code: 'P2002',
+        meta: { target: ['job_id', 'candidate_id'] },
+      });
       await expect(
         (candidateService.applyToJob as any)(1, {
           fullName: 'Race Candidate',
@@ -723,18 +726,100 @@ describe('Spec 003 — Apply, Deduplication, State Machine Guards & Concurrency 
       }),
     ).rejects.toMatchObject({ code: 'GUARD_TERMINAL_STATE' });
 
-    // Auto-close khi chốt HIRED khóa hàng jobs FOR UPDATE (D13)
+    // Auto-close khi chốt HIRED khóa hàng jobs FOR UPDATE TRƯỚC applications FOR UPDATE (chống AB-BA Deadlock D12/D13)
     applications[0].status = ApplicationStatus.ACTIVE;
     applications[0].currentStageId = 4; // OFFER
     applications[0].offerApprovedBy = 2;
     rawQueries.length = 0;
     await pipelineService.transitionStage(a1.applicationId, 5, hrActor);
-    expect(
-      rawQueries.some((q) => /SELECT id FROM applications WHERE id = 1 FOR UPDATE/i.test(q)),
-    ).toBe(true);
-    expect(rawQueries.some((q) => /SELECT id FROM jobs WHERE id = 1 FOR UPDATE/i.test(q))).toBe(
-      true,
+    const jobLockIdx = rawQueries.findIndex((q) =>
+      /SELECT id FROM jobs WHERE id = 1 FOR UPDATE/i.test(q),
     );
+    const appLockIdx = rawQueries.findIndex((q) =>
+      /SELECT id FROM applications WHERE id = 1 FOR UPDATE/i.test(q),
+    );
+    expect(jobLockIdx).toBeGreaterThanOrEqual(0);
+    expect(appLockIdx).toBeGreaterThan(jobLockIdx);
+  });
+
+  it('Fix Round 1 (Critical #2, Important #4 & #5): RFC 5987 Content-Disposition cho tên file tiếng Việt, Blind Lock ẩn calibration*, và chặn durationMinutes thập phân/quá lớn', async () => {
+    const { candidateService, pipelineService, applications, interviews } =
+      createMockPipelineEnv(2);
+
+    const uploadDir = path.resolve(process.cwd(), process.env.UPLOAD_DIR || './uploads');
+    fs.mkdirSync(uploadDir, { recursive: true });
+    const tempFile = `test-vn-${Date.now()}.pdf`;
+    const tempAbs = path.join(uploadDir, tempFile);
+    fs.writeFileSync(tempAbs, Buffer.from('%PDF-1.7\n%%EOF', 'ascii'));
+
+    try {
+      const applied = await candidateService.applyToJob(1, {
+        fullName: 'Nguyễn Quốc Tuấn',
+        email: 'tuan.vn@dev.vn',
+        resumeUrl: `/uploads/${tempFile}`,
+        resumeOriginalName: 'CV_Nguyễn_Quốc_Tuấn;test.pdf',
+        resumeMimeType: 'application/pdf',
+      });
+
+      // Stream CV qua controller với tên file tiếng Việt chứa dấu và ';' -> header thuần ASCII RFC 5987
+      const controller = new PipelineController(pipelineService);
+      const setHeaders = jest.fn();
+      const fakeRes: any = { set: setHeaders };
+      const streamable = await controller.streamApplicationResume(
+        applied.applicationId,
+        hrActor,
+        fakeRes,
+      );
+      // Đóng stream ngay tránh open handle
+      streamable.getStream().destroy();
+
+      expect(setHeaders).toHaveBeenCalledTimes(1);
+      const headers = setHeaders.mock.calls[0][0];
+      const disp: string = headers['Content-Disposition'];
+      expect(disp).toBeDefined();
+      expect(disp).toContain("filename*=UTF-8''");
+      // Mọi ký tự trong HTTP header đều <= 0x7E (không bao giờ crash ERR_INVALID_CHAR)
+      for (let i = 0; i < disp.length; i++) {
+        expect(disp.charCodeAt(i)).toBeLessThanOrEqual(0x7e);
+      }
+
+      // Chặn durationMinutes là số thập phân (45.5) hoặc > 480
+      const futureIso = new Date(Date.now() + 86_400_000).toISOString();
+      await expect(
+        pipelineService.scheduleInterview(applied.applicationId, {
+          scheduledAt: futureIso,
+          durationMinutes: 45.5,
+          interviewerIds: [4],
+        }),
+      ).rejects.toMatchObject({ code: 'INTERVIEW_INVALID', status: 400 });
+
+      await expect(
+        pipelineService.scheduleInterview(applied.applicationId, {
+          scheduledAt: futureIso,
+          durationMinutes: 481,
+          interviewerIds: [4],
+        }),
+      ).rejects.toMatchObject({ code: 'INTERVIEW_INVALID', status: 400 });
+
+      // Khi isBlindLocked === true ở getApplicationDetail -> ẩn luôn calibrationNote/calibratedAt/calibratedBy
+      await pipelineService.scheduleInterview(applied.applicationId, {
+        scheduledAt: futureIso,
+        durationMinutes: 60,
+        interviewerIds: [4, 5],
+      });
+      interviews[0].participants[0].hasSubmittedScorecard = true;
+      applications[0].calibrationNote = 'Ghi chú nội bộ nhạy cảm';
+      applications[0].calibratedAt = new Date();
+      applications[0].calibratedBy = 3;
+
+      const detail = await pipelineService.getApplicationDetail(applied.applicationId, hrActor);
+      expect(detail.overallScore).toBeNull();
+      expect(detail.calibrationNote).toBeNull();
+      expect(detail.calibratedAt).toBeNull();
+      expect(detail.calibratedBy).toBeNull();
+    } finally {
+      if (fs.existsSync(tempAbs)) fs.unlinkSync(tempAbs);
+    }
   });
 });
 

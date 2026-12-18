@@ -30,10 +30,16 @@ const DUMMY_BCRYPT_HASH = '$2b$10$CwTycUXWue0Thq9StjUM0uJ8l1uH8Z4sP6L7G.qW4x8Z8O
 export function resolveJwtSecret(config?: ConfigService): string {
   const secret = config?.get<string>('JWT_SECRET') ?? process.env.JWT_SECRET;
   const nodeEnv = config?.get<string>('NODE_ENV') ?? process.env.NODE_ENV;
-  if (nodeEnv === 'production' && (!secret || secret === 'change-me-in-production')) {
-    throw new Error('JWT_SECRET must be set to a strong non-default secret in production');
+  const trimmed = typeof secret === 'string' ? secret.trim() : '';
+  if (
+    nodeEnv === 'production' &&
+    (!trimmed || trimmed === 'change-me-in-production' || trimmed.length < 32)
+  ) {
+    throw new Error(
+      'JWT_SECRET must be set to a strong non-default secret (>= 32 chars) in production',
+    );
   }
-  return secret || 'change-me-in-production';
+  return trimmed || 'change-me-in-production';
 }
 
 function assertValidEmailAndPassword(fullName: string, email: string, password: string): void {
@@ -91,8 +97,15 @@ export class AuthService {
   ) {}
 
   async register(dto: { fullName: string; email: string; password: string }) {
-    const email = (dto.email ?? '').trim().toLowerCase();
-    const fullName = (dto.fullName ?? '').trim();
+    if (
+      typeof dto?.email !== 'string' ||
+      typeof dto?.fullName !== 'string' ||
+      typeof dto?.password !== 'string'
+    ) {
+      throw new DomainError('USER_INVALID', 'Dữ liệu đăng ký không hợp lệ');
+    }
+    const email = dto.email.trim().toLowerCase();
+    const fullName = dto.fullName.trim();
     assertValidEmailAndPassword(fullName, email, dto.password);
 
     const existing = await this.prisma.user.findUnique({ where: { email } });
@@ -131,16 +144,20 @@ export class AuthService {
   }
 
   async login(email: string, password: string) {
-    const normalizedEmail = (email ?? '').trim().toLowerCase();
+    if (typeof email !== 'string' || typeof password !== 'string') {
+      await bcrypt.compare('', DUMMY_BCRYPT_HASH);
+      throw new DomainError('AUTH_INVALID_CREDENTIALS', 'Email hoặc mật khẩu không chính xác', 401);
+    }
+    const normalizedEmail = email.trim().toLowerCase();
     const user = await this.prisma.user.findUnique({
       where: { email: normalizedEmail },
       include: { department: true },
     });
     if (!user || user.status !== UserStatus.ACTIVE) {
-      await bcrypt.compare(password ?? '', DUMMY_BCRYPT_HASH);
+      await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
       throw new DomainError('AUTH_INVALID_CREDENTIALS', 'Email hoặc mật khẩu không chính xác', 401);
     }
-    const matched = await bcrypt.compare(password ?? '', user.passwordHash);
+    const matched = await bcrypt.compare(password, user.passwordHash);
     if (!matched) {
       throw new DomainError('AUTH_INVALID_CREDENTIALS', 'Email hoặc mật khẩu không chính xác', 401);
     }
@@ -164,6 +181,9 @@ export class AuthService {
   }
 
   async listUsers(role?: Role) {
+    if (role !== undefined && (role as unknown) !== '' && !Object.values(Role).includes(role)) {
+      throw new DomainError('USER_INVALID', 'Vai trò lọc người dùng không hợp lệ');
+    }
     return this.prisma.user.findMany({
       where: role ? { role } : undefined,
       select: {
@@ -190,8 +210,16 @@ export class AuthService {
     },
     actor?: AuthenticatedUser,
   ) {
-    const email = (dto.email ?? '').trim().toLowerCase();
-    const fullName = (dto.fullName ?? '').trim();
+    if (
+      typeof dto?.email !== 'string' ||
+      typeof dto?.fullName !== 'string' ||
+      typeof dto?.password !== 'string' ||
+      !Object.values(Role).includes(dto.role)
+    ) {
+      throw new DomainError('USER_INVALID', 'Thông tin tài khoản hoặc vai trò không hợp lệ');
+    }
+    const email = dto.email.trim().toLowerCase();
+    const fullName = dto.fullName.trim();
     assertValidEmailAndPassword(fullName, email, dto.password);
 
     const existing = await this.prisma.user.findUnique({ where: { email } });
@@ -230,6 +258,9 @@ export class AuthService {
   }
 
   async updateUserStatus(id: number, status: UserStatus, actor?: AuthenticatedUser) {
+    if (!Object.values(UserStatus).includes(status)) {
+      throw new DomainError('USER_INVALID', 'Trạng thái tài khoản không hợp lệ');
+    }
     const updated = await this.prisma.user.update({
       where: { id },
       data: { status },

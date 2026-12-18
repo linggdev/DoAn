@@ -46,14 +46,14 @@ export class CandidateService {
     },
     actor?: AuthenticatedUser,
   ) {
-    const fullName = (dto.fullName ?? '').trim();
-    const email = normalizeEmail(dto.email);
-    const phone = normalizePhone(dto.phone);
+    const fullName = typeof dto.fullName === 'string' ? dto.fullName.trim() : '';
+    const email = typeof dto.email === 'string' ? normalizeEmail(dto.email) : '';
+    const phone = typeof dto.phone === 'string' ? normalizePhone(dto.phone) : null;
     if (!fullName || !email) {
       throw new DomainError('APPLY_INVALID_INPUT', 'Vui lòng nhập đầy đủ họ tên và email');
     }
 
-    const resumeUrl = (dto.resumeUrl ?? '').trim();
+    const resumeUrl = typeof dto.resumeUrl === 'string' ? dto.resumeUrl.trim() : '';
     if (!resumeUrl) {
       throw new DomainError(
         'APPLY_INVALID_FILE',
@@ -62,23 +62,37 @@ export class CandidateService {
       );
     }
 
-    const job = await this.prisma.job.findUnique({
-      where: { id: jobId },
-      include: { stages: { orderBy: { stageOrder: 'asc' } } },
-    });
-    if (!job || job.status !== JobStatus.PUBLISHED) {
-      throw new DomainError('APPLY_JOB_NOT_OPEN', 'Vị trí tuyển dụng này hiện không mở nhận hồ sơ');
-    }
-
-    const appliedStage = job.stages.find((s) => s.stageCode === StageCode.APPLIED);
-    if (!appliedStage) {
-      throw new DomainError('JOB_STAGE_ERROR', 'Job chưa có vòng APPLIED');
-    }
-
-    const candidateUserId = actor?.role === Role.CANDIDATE ? actor.id : null;
+    const normalizedActorEmail =
+      actor?.role === Role.CANDIDATE && typeof actor.email === 'string'
+        ? normalizeEmail(actor.email)
+        : null;
+    const canBindActorOwnership = Boolean(
+      actor?.role === Role.CANDIDATE && normalizedActorEmail && email === normalizedActorEmail,
+    );
 
     try {
       return await this.prisma.$transaction(async (tx) => {
+        // Chống TOCTOU với auto-close Job (D13): khóa chia sẻ dòng Job trước khi kiểm tra PUBLISHED
+        if (typeof (tx as any).$queryRaw === 'function') {
+          await tx.$queryRaw`SELECT id FROM jobs WHERE id = ${jobId} FOR SHARE`;
+        }
+
+        const job = await tx.job.findUnique({
+          where: { id: jobId },
+          include: { stages: { orderBy: { stageOrder: 'asc' } } },
+        });
+        if (!job || job.status !== JobStatus.PUBLISHED) {
+          throw new DomainError(
+            'APPLY_JOB_NOT_OPEN',
+            'Vị trí tuyển dụng này hiện không mở nhận hồ sơ',
+          );
+        }
+
+        const appliedStage = job.stages.find((s) => s.stageCode === StageCode.APPLIED);
+        if (!appliedStage) {
+          throw new DomainError('JOB_STAGE_ERROR', 'Job chưa có vòng APPLIED');
+        }
+
         // Quét trùng lặp (D09): ưu tiên khớp email trước, sau đó phone
         let candidate = await tx.candidate.findUnique({ where: { email } });
         if (!candidate && phone) {
@@ -98,15 +112,19 @@ export class CandidateService {
               409,
             );
           }
+          // Critical #1: chỉ gắn userId khi đúng email tài khoản đăng nhập VÀ candidate chưa có chủ khác
+          const canAttachExistingUserId =
+            canBindActorOwnership &&
+            candidate.email === normalizedActorEmail &&
+            (candidate.userId === null || candidate.userId === undefined);
+
           candidate = await tx.candidate.update({
             where: { id: candidate.id },
             data: {
               fullName,
               phone: phone ?? candidate.phone,
               resumeUrl,
-              ...(candidateUserId !== null && !candidate.userId
-                ? { userId: candidateUserId }
-                : {}),
+              ...(canAttachExistingUserId ? { userId: actor!.id } : {}),
             },
           });
         } else {
@@ -116,7 +134,7 @@ export class CandidateService {
               email,
               phone,
               resumeUrl,
-              ...(candidateUserId !== null ? { userId: candidateUserId } : {}),
+              ...(canBindActorOwnership ? { userId: actor!.id } : {}),
             },
           });
         }
@@ -152,10 +170,28 @@ export class CandidateService {
         };
       });
     } catch (err) {
-      if ((err as { code?: string })?.code === 'P2002') {
+      const prismaErr = err as { code?: string; meta?: { target?: string | string[] } };
+      if (prismaErr?.code === 'P2002') {
+        const rawTarget = prismaErr.meta?.target;
+        const targetStr = Array.isArray(rawTarget)
+          ? rawTarget.join(',').toLowerCase()
+          : String(rawTarget ?? '').toLowerCase();
+        const isDuplicateJobApplication =
+          targetStr.includes('job_id') ||
+          targetStr.includes('jobid') ||
+          targetStr.includes('candidate_id') ||
+          targetStr.includes('candidateid') ||
+          targetStr.includes('applications_job_id_candidate_id_key');
+        if (isDuplicateJobApplication) {
+          throw new DomainError(
+            'APPLY_DUPLICATE_JOB',
+            'Bạn đã nộp hồ sơ cho vị trí tuyển dụng này trước đó',
+            409,
+          );
+        }
         throw new DomainError(
-          'APPLY_DUPLICATE_JOB',
-          'Bạn đã nộp hồ sơ cho vị trí tuyển dụng này trước đó',
+          'CONFLICT',
+          'Dữ liệu bị trùng lặp với bản ghi đã tồn tại',
           409,
         );
       }

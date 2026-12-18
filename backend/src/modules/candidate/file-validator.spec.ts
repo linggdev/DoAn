@@ -97,4 +97,43 @@ describe('Task 5 — CV File Magic Bytes & Anti-Zip-Bomb Validator', () => {
       ),
     ).toThrow(expect.objectContaining({ code: 'APPLY_INVALID_FILE', status: 400 }));
   });
+
+  it('Fix Round 1: chặn Zip Slip (entry chứa "..") và ZIP chứa > 2000 entries', () => {
+    const rawZip = buildDocxBuffer([
+      { name: '[Content_Types].xml', content: '<Types></Types>' },
+      { name: 'word/document.xml', content: '<w:document/>' },
+      { name: 'xx/evil.xml', content: 'pwned' },
+    ]);
+    // Tạo buffer ZIP Zip-Slip thật (AdmZip.addFile tự lọc '../', nên vá byte header trực tiếp)
+    const zipSlipBuf = Buffer.from(
+      rawZip.toString('latin1').replace(/xx\/evil\.xml/g, '../evil.xml'),
+      'latin1',
+    );
+    expect(new AdmZip(zipSlipBuf).getEntries().some((e) => e.entryName === '../evil.xml')).toBe(
+      true,
+    );
+    expect(() =>
+      validateResumeBuffer(
+        zipSlipBuf,
+        'slip.docx',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      ),
+    ).toThrow(expect.objectContaining({ code: 'APPLY_INVALID_FILE', status: 400 }));
+
+    const manyEntries: Array<{ name: string; content: string }> = [
+      { name: '[Content_Types].xml', content: '<Types></Types>' },
+      { name: 'word/document.xml', content: '<w:document/>' },
+    ];
+    for (let i = 0; i < 2000; i++) {
+      manyEntries.push({ name: `word/f${i}.xml`, content: 'x' });
+    }
+    const tooManyZip = buildDocxBuffer(manyEntries);
+    expect(() =>
+      validateResumeBuffer(
+        tooManyZip,
+        'many.docx',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      ),
+    ).toThrow(expect.objectContaining({ code: 'APPLY_INVALID_FILE', status: 400 }));
+  });
 });

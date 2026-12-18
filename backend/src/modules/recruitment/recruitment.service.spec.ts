@@ -422,6 +422,18 @@ describe('Spec 002 — Requisition, Job Setup, Stages & Weighted Criteria (S2.1�
     expect(critTxIdx).toBeGreaterThanOrEqual(0);
     expect(critLockIdx).toBeGreaterThan(critTxIdx);
     expect(critCountIdx).toBeGreaterThan(critLockIdx);
+
+    // Fix Round 1: updateJob cũng khóa hàng SELECT id FROM jobs ... FOR UPDATE trước application.count trong $transaction
+    txEvents.length = 0;
+    await service.updateJob(job!.id, { passScoreThreshold: 3.8 });
+    const updTxIdx = txEvents.indexOf('TX_START');
+    const updLockIdx = txEvents.findIndex((e) =>
+      /QUERY_RAW:SELECT id FROM jobs WHERE id = 1 FOR UPDATE/i.test(e),
+    );
+    const updCountIdx = txEvents.indexOf('APP_COUNT');
+    expect(updTxIdx).toBeGreaterThanOrEqual(0);
+    expect(updLockIdx).toBeGreaterThan(updTxIdx);
+    expect(updCountIdx).toBeGreaterThan(updLockIdx);
   });
 });
 
