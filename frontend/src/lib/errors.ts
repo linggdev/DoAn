@@ -57,6 +57,11 @@ export const ERROR_CODE_MESSAGES: Record<string, { title: string; description: s
     description:
       'Để đảm bảo tính công bằng cho mọi ứng viên, khi vị trí tuyển dụng đã tiếp nhận hồ sơ, danh sách vòng, ngưỡng điểm và bộ tiêu chí chấm điểm sẽ được khóa chỉnh sửa.',
   },
+  JOB_CONFIG_LOCKED: {
+    title: 'Cấu hình đã được khóa bảo vệ (Đã có ứng viên nộp hồ sơ)',
+    description:
+      'Để đảm bảo tính công bằng cho mọi ứng viên, khi vị trí tuyển dụng đã tiếp nhận hồ sơ, danh sách vòng, ngưỡng điểm và bộ tiêu chí chấm điểm sẽ được khóa chỉnh sửa.',
+  },
   REQ_ALREADY_HAS_JOB: {
     title: 'Yêu cầu định biên đã có vị trí tuyển dụng liên kết',
     description:
@@ -144,7 +149,17 @@ export const ERROR_CODE_MESSAGES: Record<string, { title: string; description: s
   APPLY_INVALID_FILE: {
     title: 'Định dạng hoặc dung lượng tệp CV không hợp lệ',
     description:
-      'Hệ thống chỉ chấp nhận tệp hồ sơ định dạng .PDF với dung lượng tối đa không quá 5 MB.',
+      'Hệ thống chỉ chấp nhận tệp hồ sơ định dạng .PDF hoặc .DOCX với dung lượng tối đa không quá 5 MB.',
+  },
+  APPLY_FILE_REQUIRED: {
+    title: 'Chưa đính kèm tệp CV hợp lệ',
+    description:
+      'Vui lòng tải lên tệp CV định dạng .PDF hoặc .DOCX (≤ 5 MB) để hoàn tất nộp hồ sơ.',
+  },
+  CV_SERVICE_UNAVAILABLE: {
+    title: 'Dịch vụ phân tích CV đang tạm gián đoạn',
+    description:
+      'Hồ sơ đã được tiếp nhận an toàn. Nhân sự có thể bấm Phân tích lại CV sau ít phút.',
   },
 
   // Evaluation, Scorecard Engine & Interview Guards
@@ -198,6 +213,10 @@ export const ERROR_CODE_MESSAGES: Record<string, { title: string; description: s
     description: 'Vui lòng đăng nhập lại để tiếp tục thao tác với hệ thống.',
   },
   RBAC_FORBIDDEN: {
+    title: 'Không có quyền thực hiện thao tác này',
+    description: 'Vai trò tài khoản hiện tại không được phép truy cập chức năng hoặc dữ liệu này.',
+  },
+  AUTH_FORBIDDEN: {
     title: 'Không có quyền thực hiện thao tác này',
     description: 'Vai trò tài khoản hiện tại không được phép truy cập chức năng hoặc dữ liệu này.',
   },

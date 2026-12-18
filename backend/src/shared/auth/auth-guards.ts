@@ -55,6 +55,13 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
 }
 
 @Injectable()
+export class OptionalJwtAuthGuard extends AuthGuard('jwt') {
+  handleRequest<TUser = AuthenticatedUser>(_err: unknown, user: TUser) {
+    return (user || undefined) as TUser;
+  }
+}
+
+@Injectable()
 export class RolesGuard implements CanActivate {
   constructor(private readonly reflector: Reflector) {}
 
@@ -67,7 +74,7 @@ export class RolesGuard implements CanActivate {
 
     const { user } = context.switchToHttp().getRequest<{ user?: AuthenticatedUser }>();
     if (!user || !requiredRoles.includes(user.role)) {
-      throw new DomainError('AUTH_FORBIDDEN', 'Bạn không có quyền thực hiện thao tác này', 403);
+      throw new DomainError('RBAC_FORBIDDEN', 'Bạn không có quyền thực hiện thao tác này', 403);
     }
     return true;
   }
