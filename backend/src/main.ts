@@ -1,14 +1,29 @@
+import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import * as express from 'express';
-import * as path from 'path';
+import cookieParser from 'cookie-parser';
+import helmet from 'helmet';
 import { AppModule } from './app.module';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
-  app.enableCors({ origin: true, credentials: true });
 
-  const uploadDir = path.resolve(process.cwd(), process.env.UPLOAD_DIR || './uploads');
-  app.use('/uploads', express.static(uploadDir));
+  const allowedOrigins = (
+    process.env.CORS_ORIGINS || 'http://localhost:5173,http://127.0.0.1:5173'
+  )
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+
+  app.use(helmet());
+  app.use(cookieParser());
+  app.enableCors({ origin: allowedOrigins, credentials: true });
+  app.useGlobalPipes(
+    new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+    }),
+  );
 
   const port = Number(process.env.PORT || 3000);
   await app.listen(port);
